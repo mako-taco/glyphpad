@@ -16,6 +16,9 @@ export function normalizeWheel(delta: number, mode: number, dpr: number, lineHei
 /**
  * @hot Heuristic for a notched mouse wheel (smooth-scrolled) versus a precise trackpad (applied
  * pixel-exactly): line-mode deltas, or large integer pixel deltas with no cross-axis component.
+ * Takes the event's own CSS px deltas: after scaling by DPR 2 every half-pixel trackpad delta is an
+ * integer. One trackpad-like event marks the whole gesture precise (EditorView), because momentum
+ * tails also contain large integer deltas.
  */
 export function isNotchedWheel(dx: number, dy: number, mode: number): boolean {
   if (mode !== DOM_DELTA_PIXEL) return true;

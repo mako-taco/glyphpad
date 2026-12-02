@@ -113,6 +113,23 @@ function lines(n: number, width = 60): string {
   return out.join('\n');
 }
 
+/**
+ * Synthetic macOS trackpad streams at 250 events/s, [t ms, deltaX, deltaY] in CSS px: a slow
+ * scroll of 0.5–4 px fractional deltas with cross-axis jitter, and a flick (swipe, then a momentum
+ * tail decaying from ~60 px per event) with deltas on the 0.5 px grid of a Retina display.
+ */
+function trackpadStreams(): Record<string, [number, number, number][]> {
+  let seed = 7;
+  const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const fine: [number, number, number][] = [];
+  for (let t = 0; t < 1500; t += 4) fine.push([t, (rnd() - 0.5) * 0.3, 0.5 + 3.5 * Math.abs(Math.sin(t / 300)) + rnd() * 0.37]);
+  const flick: [number, number, number][] = [];
+  let time = 0;
+  for (; time < 200; time += 4) flick.push([time, 0, Math.round((1 + time / 6) * 2) / 2]);
+  for (let d = 60; d >= 0.5; d *= 0.985, time += 4) flick.push([time, 0, Math.round(d * 2) / 2]);
+  return { fine, flick };
+}
+
 // --- Tests ------------------------------------------------------------------------------------------
 
 const tests: Record<string, () => Promise<void>> = {
@@ -279,6 +296,54 @@ const tests: Record<string, () => Promise<void>> = {
     await t(ctx, 'destroy', a);
     await t(ctx, 'settle');
     check((await t(ctx, 'diff', sb, await shot(ctx, b))).meanAbs === 0, 'editor B changed when A was destroyed');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async trackpadScroll() {
+    // macOS trackpads send hundreds of small, fractional pixel-mode wheel events per second, then a
+    // momentum tail, on a DPR 2 canvas. They must scroll 1:1 in the frame they arrive, with the
+    // default (smooth) wheel options, whether coalesced per frame (Chrome) or not (Safari).
+    const ctx = await open(2, 1000, 700);
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, smooth: true });
+    const { lineH, dpr } = await t(ctx, 'info', v);
+    const linePx = lineH / dpr;
+    const failures: string[] = [];
+    const soft = (cond: unknown, msg: string): void => void (cond || failures.push(msg));
+    for (const [name, events] of Object.entries(trackpadStreams())) {
+      for (const coalesce of [true, false]) {
+        for (const frameMs of [1000 / 60, 1000 / 120]) {
+          await t(ctx, 'scrollTo', v, 0, 0);
+          const frames: number[][] = await t(ctx, 'wheelStream', v, events, { coalesce, frameMs });
+          const label = `${name}, ${coalesce ? 'coalesced' : 'raw'}, ${Math.round(1000 / frameMs)} Hz`;
+          const withInput = frames.filter((f) => f[0]! > 0);
+          const stalled = withInput.filter((f) => f[1] === 0).length;
+          const maxLag = Math.max(...frames.map((f) => Math.abs(f[2]!)));
+          const finalLag = Math.abs(frames[frames.length - 1]![2]!);
+          const uploadMean = frames.reduce((a, f) => a + f[3]!, 0) / frames.length;
+          const rowsMax = Math.max(...frames.map((f) => f[4]!));
+          const rowsOver = frames.filter((f) => f[4]! > Math.ceil(Math.abs(f[1]!) / linePx) + 1).length;
+          console.log(`    ${label}: ${withInput.length} frames with input, ${stalled} stalled, max lag ${maxLag.toFixed(2)} CSS px, final lag ${finalLag.toFixed(2)}, uploads ${Math.round(uploadMean)} B/frame, max ${rowsMax} rows laid out`);
+          soft(stalled === 0, `${label}: ${stalled} of ${withInput.length} frames with wheel input did not scroll`);
+          soft(maxLag < 0.01, `${label}: scroll lagged the input by up to ${maxLag.toFixed(1)} CSS px`);
+          soft(finalLag < 0.01, `${label}: scroll ended ${finalLag.toFixed(1)} CSS px from the input`);
+          // Only rows entering the viewport are laid out: no full re-layout or re-upload while scrolling.
+          soft(rowsOver === 0, `${label}: ${rowsOver} frames laid out more rows than entered the viewport`);
+          soft(uploadMean <= 4096, `${label}: ${Math.round(uploadMean)} B uploaded per frame`);
+        }
+      }
+    }
+    // Notched wheels still animate, and a fast spin (an event every frame) moves on every frame.
+    await t(ctx, 'scrollTo', v, 0, 0);
+    const spin: [number, number, number][] = [];
+    for (let k = 0; k < 20; k++) spin.push([k * 16, 0, 3]);
+    const sf: number[][] = await t(ctx, 'wheelStream', v, spin, { mode: 1 });
+    const first = sf.find((f) => f[0]! > 0)!;
+    soft(first[1]! > 0 && first[1]! < 3 * linePx, `notched wheel did not animate (first frame moved ${first[1]} CSS px)`);
+    const spinStalled = sf.filter((f) => f[0]! > 0 && f[1] === 0).length;
+    soft(spinStalled === 0, `fast notched spin: ${spinStalled} frames with input did not scroll`);
+    soft(Math.abs(sf[sf.length - 1]![2]!) < 0.01, `notched spin ended ${sf[sf.length - 1]![2]} CSS px from the input`);
+    check(failures.length === 0, failures.join('; '));
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },

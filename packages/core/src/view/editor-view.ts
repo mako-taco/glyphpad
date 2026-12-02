@@ -92,6 +92,7 @@ const H_EXTRA = 2048;
 const RASTER_CAP = 512;
 const RASTER_MS = 1;
 const SMOOTH_MS = 120;
+const FRAME_MS = 1000 / 60;
 const GESTURE_MS = 150;
 const AXIS_X = 1;
 const AXIS_Y = 2;
@@ -140,7 +141,10 @@ export class EditorView implements FrameClient, IdleTask {
   private _wheelSmoothY = 0;
   private _wheelPending = false;
   private _gestureAxis = 0;
+  /** The current wheel gesture had a trackpad-like event: it scrolls 1:1, never smoothed. */
+  private _gesturePrecise = false;
   private _lastWheel = -1e9;
+  private _lastSample = -1e9;
   private _animating = false;
   private _animStart = 0;
   private _fromTop = 0;
@@ -434,8 +438,12 @@ export class EditorView implements FrameClient, IdleTask {
       dx = dy;
       dy = 0;
     }
-    if (time - this._lastWheel > GESTURE_MS) this._gestureAxis = 0;
+    if (time - this._lastWheel > GESTURE_MS) {
+      this._gestureAxis = 0;
+      this._gesturePrecise = false;
+    }
     this._lastWheel = time;
+    if (!isNotchedWheel(deltaX, deltaY, mode)) this._gesturePrecise = true;
     if (this._gestureAxis === 0 && (dx !== 0 || dy !== 0)) this._gestureAxis = Math.abs(dx) > Math.abs(dy) ? AXIS_X : AXIS_Y;
     if (this._gestureAxis === AXIS_X) dy = 0;
     else dx = 0;
@@ -444,7 +452,7 @@ export class EditorView implements FrameClient, IdleTask {
     const canY = (dy < 0 && baseTop > 0) || (dy > 0 && baseTop < this._maxTop());
     const canX = (dx < 0 && baseLeft > 0) || (dx > 0 && baseLeft < this._maxLeft());
     if (!canX && !canY) return false;
-    if (this._smoothWheel && isNotchedWheel(dx, dy, mode)) {
+    if (this._smoothWheel && !this._gesturePrecise) {
       this._wheelSmoothX += dx;
       this._wheelSmoothY += dy;
     } else {
@@ -703,6 +711,13 @@ export class EditorView implements FrameClient, IdleTask {
       this._wheelPending = false;
       this._top += this._wheelY;
       this._left += this._wheelX;
+      if (this._animating) {
+        // Precise deltas shift a running animation, so neither is lost.
+        this._toTop += this._wheelY;
+        this._toLeft += this._wheelX;
+        this._fromTop += this._wheelY;
+        this._fromLeft += this._wheelX;
+      }
       if (this._wheelSmoothX !== 0 || this._wheelSmoothY !== 0) {
         const baseTop = this._animating ? this._toTop : this._top;
         const baseLeft = this._animating ? this._toLeft : this._left;
@@ -710,16 +725,15 @@ export class EditorView implements FrameClient, IdleTask {
         this._fromLeft = this._left;
         this._toTop = this._clampTop(baseTop + this._wheelSmoothY);
         this._toLeft = this._clampLeft(baseLeft + this._wheelSmoothX);
-        this._animStart = time;
+        // Start one frame back so this frame already moves: starting at `time` gave k = 0, and a
+        // wheel event before every frame (Chrome coalesces them per frame) then never moved at all.
+        const dt = time - this._lastSample;
+        this._animStart = time - (dt > 0 && dt < SMOOTH_MS ? dt : FRAME_MS);
         this._animating = true;
-      } else if (this._animating) {
-        this._toTop += this._wheelY;
-        this._toLeft += this._wheelX;
-        this._fromTop += this._wheelY;
-        this._fromLeft += this._wheelX;
       }
       this._wheelX = this._wheelY = this._wheelSmoothX = this._wheelSmoothY = 0;
     }
+    this._lastSample = time;
     if (this._animating) {
       const k = (time - this._animStart) / SMOOTH_MS;
       const e = easeOut(k);

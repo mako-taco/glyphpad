@@ -248,6 +248,9 @@ describe('scroll math', () => {
     expect(isNotchedWheel(0, 100, 0)).toBe(true);
     expect(isNotchedWheel(0, 4.5, 0)).toBe(false);
     expect(isNotchedWheel(2, 100, 0)).toBe(false);
+    // Trackpad deltas on a 0.5 px grid (Retina) stay precise: the check is on CSS px, not device px.
+    expect(isNotchedWheel(0, 25.5, 0)).toBe(false);
+    expect(isNotchedWheel(0, normalizeWheel(25.5, 0, 2, 40, 1000), 0)).toBe(true);
   });
 
   it('computes thumb geometry and inverts it', () => {
