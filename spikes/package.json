@@ -1,0 +1,7 @@
+{
+  "name": "@glyphpad/spikes",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "M0 spikes: benchmarks and browser experiments backing decisions D1, D2, D10, D16."
+}

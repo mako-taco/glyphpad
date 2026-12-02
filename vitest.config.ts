@@ -1,0 +1,30 @@
+import { defineConfig } from 'vitest/config';
+
+// Core tests run twice: once with dev checks compiled in (__DEV__ = true) and once as production
+// (__DEV__ = false), so production semantics never depend on dev-only code. Files named
+// *.dev.test.ts exercise dev-only checks and run in the dev project only.
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        define: { __DEV__: 'true' },
+        test: { name: 'core-dev', include: ['packages/core/test/**/*.test.ts'] },
+      },
+      {
+        define: { __DEV__: 'false' },
+        test: {
+          name: 'core-prod',
+          include: ['packages/core/test/**/*.test.ts'],
+          exclude: ['packages/core/test/**/*.dev.test.ts'],
+        },
+      },
+      {
+        define: { __DEV__: 'true' },
+        test: { name: 'keys', include: ['packages/keys/test/**/*.test.ts'] },
+      },
+      {
+        test: { name: 'lint-rules', include: ['tools/**/test/**/*.test.js'] },
+      },
+    ],
+  },
+});

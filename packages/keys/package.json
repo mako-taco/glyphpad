@@ -1,0 +1,21 @@
+{
+  "name": "@glyphpad/keys",
+  "version": "0.0.0",
+  "description": "Standalone, allocation-free keybinding library.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "development": "./dist/index.dev.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs ."
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@glyphpad/demo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Demo editor (core + @glyphpad/keys + VS Code keymap). Scaffold only until M4.",
+  "dependencies": {
+    "@glyphpad/keys": "workspace:*",
+    "glyphpad": "workspace:*"
+  }
+}

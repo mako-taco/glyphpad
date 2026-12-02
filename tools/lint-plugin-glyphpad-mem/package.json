@@ -1,0 +1,12 @@
+{
+  "name": "lint-plugin-glyphpad-mem",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Internal lint rules (ESLint plugin API, run by oxlint) enforcing the glyphpad memory discipline (plan §3.5, MEM-1..MEM-9).",
+  "main": "./index.js",
+  "exports": "./index.js",
+  "peerDependencies": {
+    "oxlint": ">=1.96"
+  }
+}

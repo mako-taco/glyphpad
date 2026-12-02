@@ -1,0 +1,53 @@
+{
+  "name": "glyphpad-monorepo",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --filter \"./packages/**\" run build",
+    "typecheck": "tsc -b",
+    "lint": "oxlint --deny-warnings",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "size": "size-limit",
+    "check:prod-bundle": "node scripts/check-prod-bundle.mjs",
+    "ci": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:prod-bundle && pnpm size",
+    "spike:d1": "tsx spikes/d1-text-buffer/bench.ts",
+    "spike:d16": "tsx spikes/d16-frame-loop/bench.ts",
+    "spike:soa": "tsx spikes/soa-containers/bench.ts",
+    "spike:browser": "tsx spikes/browser/run.ts"
+  },
+  "devDependencies": {
+    "@size-limit/preset-small-lib": "^14.3.0",
+    "@types/node": "^24.0.0",
+    "fast-check": "^4.11.0",
+    "oxlint": "^1.96.0",
+    "size-limit": "^14.3.0",
+    "@codemirror/state": "^6.7.6",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.65.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "size-limit": [
+    {
+      "name": "glyphpad (core, production)",
+      "path": "packages/core/dist/index.js",
+      "limit": "45 KB"
+    },
+    {
+      "name": "@glyphpad/keys",
+      "path": "packages/keys/dist/index.js",
+      "limit": "6 KB"
+    }
+  ],
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

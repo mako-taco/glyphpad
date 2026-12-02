@@ -1,0 +1,72 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "vitest"
+  ],
+  "jsPlugins": [
+    {
+      "name": "mem",
+      "specifier": "./tools/lint-plugin-glyphpad-mem/index.js"
+    }
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "**/.tsbuild/**",
+    "**/node_modules/**",
+    "spikes/**/out/**"
+  ],
+  "rules": {
+    "mem/no-hot-alloc": "error",
+    "mem/no-cold-api-in-hot": "error",
+    "mem/readonly-plugin-surface": "error",
+    "no-underscore-dangle": "off",
+    "unicorn/no-array-sort": "off",
+    "import/no-named-as-default-member": "off"
+  },
+  "overrides": [
+    {
+      "files": [
+        "packages/core/src/frame/**",
+        "packages/core/src/render/**",
+        "packages/core/src/layout/**",
+        "packages/keys/src/match/**"
+      ],
+      "rules": {
+        "mem/no-hot-alloc": [
+          "error",
+          {
+            "wholeFile": true
+          }
+        ],
+        "mem/no-cold-api-in-hot": [
+          "error",
+          {
+            "wholeFile": true
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "**/test/**",
+        "spikes/**",
+        "tools/**",
+        "scripts/**"
+      ],
+      "rules": {
+        "mem/no-hot-alloc": "off",
+        "mem/no-cold-api-in-hot": "off",
+        "vitest/no-conditional-expect": "off",
+        "vitest/require-to-throw-message": "off"
+      }
+    }
+  ]
+}

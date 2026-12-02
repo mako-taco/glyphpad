@@ -1,0 +1,31 @@
+# glyphpad
+
+A framework-agnostic TypeScript library for high-performance code editing, rendered on a WebGL2 canvas over a fixed-width monospace grid. Pre-alpha: milestones M0 (foundations and spikes) and M1 (model and data containers) are in progress.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `packages/core` | `glyphpad`: text buffer (piece tree), change sets, transactions, selections, struct-of-arrays containers, memory-discipline infrastructure |
+| `packages/keys` | `@glyphpad/keys`: standalone keybinding library (scaffold) |
+| `apps/demo` | Demo editor (scaffold until M4) |
+| `tools/lint-plugin-glyphpad-mem` | `mem/*` lint rules for the memory discipline (ESLint plugin API, run by oxlint) |
+| `spikes` | M0 benchmarks and browser spikes |
+
+## Development
+
+```sh
+pnpm install
+pnpm typecheck   # TypeScript 7 (native compiler), project references
+pnpm lint        # oxlint, including mem/no-hot-alloc, mem/no-cold-api-in-hot, mem/readonly-plugin-surface
+pnpm test        # Vitest: core in dev (__DEV__ = true) and production (__DEV__ = false) modes, keys, lint rules
+pnpm build       # esbuild: dist/index.js (production) and dist/index.dev.js (dev checks), plus .d.ts
+pnpm check:prod-bundle
+pnpm size
+```
+
+### Memory discipline
+
+Hot code (per frame, per input event, per row/cell/glyph loops) must not allocate. Mark hot functions with `/** @hot */`; whole directories (`core/src/frame`, `render`, `layout`, `keys/src/match`) are hot by configuration. Justified exceptions take a `// mem-allow: <reason>` comment. Dev-only checks go inside `if (__DEV__)` and must be module-level functions, so the production bundle tree-shakes them; `pnpm check:prod-bundle` enforces this.
+
+Lines are 0-based. Positions are UTF-16 code-unit offsets.
