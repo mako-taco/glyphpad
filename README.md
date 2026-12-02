@@ -24,6 +24,19 @@ pnpm check:prod-bundle
 pnpm size
 ```
 
+### M0 spikes
+
+Each spike writes `spikes/<name>/out/results.json`.
+
+```sh
+pnpm spike:d1        # piece tree vs CodeMirror 6 Text at 10 MB and 100 MB
+pnpm spike:soa       # chunked line table at 10M lines, RangeSet mapping, 10k-cursor transaction
+pnpm spike:d16       # skeleton frame loop: per-stage timings, per-frame counters, steady-state allocation
+pnpm spike:browser   # WebGL2 smoke, atlas vs DOM text (PNG comparisons), scroll limits, CDP IME
+```
+
+`spike:d16` takes `NO_STAGE_TIMERS=1` to measure allocation without the timers' own boxing. `spike:browser` uses `/usr/local/bin/google-chrome` when present, otherwise Playwright's Chromium (`npx playwright install chromium`).
+
 ### Memory discipline
 
 Hot code (per frame, per input event, per row/cell/glyph loops) must not allocate. Mark hot functions with `/** @hot */`; whole directories (`core/src/frame`, `render`, `layout`, `keys/src/match`) are hot by configuration. Justified exceptions take a `// mem-allow: <reason>` comment. Dev-only checks go inside `if (__DEV__)` and must be module-level functions, so the production bundle tree-shakes them; `pnpm check:prod-bundle` enforces this.
