@@ -19,7 +19,8 @@ const root = normalize(join(here, '../..'));
 const goldenDir = join(here, 'goldens');
 const outDir = join(here, 'out');
 mkdirSync(outDir, { recursive: true });
-const SYSTEM_CHROME = '/usr/local/bin/google-chrome';
+// Goldens are pinned to Playwright's bundled Chromium (the CI browser); other builds antialias
+// glyphs differently. Install it with `pnpm exec playwright install chromium`.
 
 // --- Static server (fonts and modules need an http origin) ------------------------------------------
 const MIME: Record<string, string> = { '.js': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.map': 'application/json' };
@@ -41,7 +42,6 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 writeFileSync(join(outDir, 'index.html'), '<!doctype html><html><body style="margin:0"></body></html>');
 
 const browser: Browser = await chromium.launch({
-  executablePath: existsSync(SYSTEM_CHROME) ? SYSTEM_CHROME : undefined,
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--font-render-hinting=none', ...(process.env.JSFLAGS ? [`--js-flags=${process.env.JSFLAGS}`] : [])],
 });
 
