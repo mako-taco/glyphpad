@@ -55,8 +55,8 @@ interface Ctx {
   errors: string[];
 }
 
-async function open(dpr = 1, width = 1000, height = 700): Promise<Ctx> {
-  const context = await browser.newContext({ deviceScaleFactor: dpr, viewport: { width, height } });
+async function open(dpr = 1, width = 1000, height = 700, hasTouch = false): Promise<Ctx> {
+  const context = await browser.newContext({ deviceScaleFactor: dpr, viewport: { width, height }, hasTouch });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -736,6 +736,245 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.context.close();
   },
 
+  async mouseMatrix() {
+    // The gesture matrix of plan §9.2 with real input events (Linux defaults: Alt adds cursors, Ctrl copies on drop).
+    const ctx = await open(1);
+    const page = ctx.page;
+    const mouse = page.mouse;
+    const kb = page.keyboard;
+    const DOC = ['alpha beta gamma', 'delta epsilon', 'zeta eta theta', 'iota kappa', 'lambda mu nu'].join('\n');
+    const v = await t(ctx, 'create', { doc: DOC, width: 560, height: 220 });
+    const p = (pos: number): Promise<{ x: number; y: number }> => t(ctx, 'pagePos', v, pos);
+    const sel = async (): Promise<string> => JSON.stringify((await t(ctx, 'sel', v)).ranges);
+    const text = (): Promise<string> => t(ctx, 'text', v);
+    const reset = async (ranges: number[][] = [[0]]): Promise<void> => {
+      await t(ctx, 'edit', v, 0, (await text()).length, DOC);
+      await t(ctx, 'setSel', v, ranges);
+      await page.waitForTimeout(600); // let the click counter expire
+    };
+    const drag = async (from: number, to: number, opts: { button?: 'left' | 'middle'; clickCount?: number } = {}): Promise<void> => {
+      const a = await p(from);
+      const b = await p(to);
+      await mouse.move(a.x, a.y);
+      for (let c = 1; c < (opts.clickCount ?? 1); c++) {
+        await mouse.down({ clickCount: c });
+        await mouse.up({ clickCount: c });
+      }
+      await mouse.down({ button: opts.button ?? 'left', clickCount: opts.clickCount ?? 1 });
+      await mouse.move(b.x, b.y, { steps: 5 });
+      await t(ctx, 'settle');
+      await mouse.up({ button: opts.button ?? 'left' });
+    };
+
+    // Click, shift-click, drag.
+    let a = await p(3);
+    await mouse.click(a.x, a.y);
+    check((await sel()) === '[[3,3]]', `click: ${await sel()}`);
+    check((await t(ctx, 'input', v)).focused, 'click did not focus');
+    a = await p(20);
+    await kb.down('Shift');
+    await mouse.click(a.x, a.y);
+    await kb.up('Shift');
+    check((await sel()) === '[[3,20]]', `shift-click: ${await sel()}`);
+    await reset();
+    await drag(2, 40);
+    check((await sel()) === '[[2,40]]', `drag: ${await sel()}`);
+
+    // Double-click selects a word; double-click-drag extends by words.
+    await reset();
+    a = await p(7);
+    await mouse.dblclick(a.x, a.y);
+    check((await sel()) === '[[6,10]]', `double-click: ${await sel()}`);
+    await reset();
+    await drag(7, 19, { clickCount: 2 });
+    check((await sel()) === '[[6,22]]', `double-click-drag: ${await sel()}`);
+    await reset();
+    await drag(19, 7, { clickCount: 2 });
+    check((await sel()) === '[[22,6]]', `double-click-drag backwards: ${await sel()}`);
+
+    // Triple-click selects the line with its break; triple-click-drag extends by lines.
+    await reset();
+    a = await p(20);
+    await mouse.click(a.x, a.y, { clickCount: 3 });
+    check((await sel()) === '[[17,31]]', `triple-click: ${await sel()}`);
+    await reset();
+    await drag(20, 50, { clickCount: 3 });
+    check((await sel()) === '[[17,57]]', `triple-click-drag: ${await sel()}`);
+
+    // Alt-click adds a cursor; Alt-clicking it again removes it; Alt-drag adds a range.
+    await reset([[2]]);
+    a = await p(20);
+    await kb.down('Alt');
+    await mouse.click(a.x, a.y);
+    check((await sel()) === '[[2,2],[20,20]]', `alt-click: ${await sel()}`);
+    await page.waitForTimeout(600);
+    await mouse.click(a.x, a.y);
+    check((await sel()) === '[[2,2]]', `alt-click on a cursor: ${await sel()}`);
+    await kb.up('Alt');
+    await reset([[0, 5]]);
+    await kb.down('Alt');
+    await drag(17, 22);
+    await kb.up('Alt');
+    check((await sel()) === '[[0,5],[17,22]]', `alt-drag: ${await sel()}`);
+    check((await t(ctx, 'sel', v)).main === 1, 'alt-drag range is not the main one');
+
+    // Box selection: Shift+Alt+drag and middle-button drag; the keyboard continues the box.
+    await reset();
+    await kb.down('Shift');
+    await kb.down('Alt');
+    await drag(1, 35);
+    await kb.up('Alt');
+    await kb.up('Shift');
+    check((await sel()) === '[[1,4],[18,21],[32,35]]', `shift-alt-drag box: ${await sel()}`);
+    check(await t(ctx, 'exec', v, 'editor.boxSelectDown'), 'boxSelectDown after a mouse box');
+    check((await sel()) === '[[1,4],[18,21],[32,35],[47,50]]', `box grown from the keyboard: ${await sel()}`);
+    await reset();
+    await drag(1, 35, { button: 'middle' });
+    check((await sel()) === '[[1,4],[18,21],[32,35]]' && (await text()) === DOC, `middle-drag box: ${await sel()} ${JSON.stringify(await text())}`);
+    // Lines shorter than the box get a cursor at their end; the head column may lie past every line end.
+    await reset();
+    const from = await p(43);
+    const colEnd = await p(45);
+    const lastLine = await p(69);
+    await kb.down('Shift');
+    await kb.down('Alt');
+    await mouse.move(from.x, from.y);
+    await mouse.down();
+    await mouse.move(colEnd.x, lastLine.y, { steps: 3 });
+    await mouse.up();
+    await kb.up('Alt');
+    await kb.up('Shift');
+    check((await sel()) === '[[43,45],[56,56],[69,69]]', `box over short lines: ${await sel()}`);
+
+    // Drag and drop: moves the selection (one undo step), copies with Ctrl, ignores drops inside it,
+    // and a click inside it without dragging places the cursor.
+    await reset([[6, 10]]);
+    await drag(8, 22);
+    check((await text()).startsWith('alpha  gamma\ndeltabeta epsilon'), `drag-move: ${JSON.stringify(await text())}`);
+    check((await sel()) === '[[18,22]]', `selection after drop: ${await sel()}`);
+    await kb.press('Control+z');
+    check((await text()) === DOC, `undo after drop: ${JSON.stringify(await text())}`);
+    await reset([[6, 10]]);
+    await kb.down('Control');
+    await drag(8, 22);
+    await kb.up('Control');
+    check((await text()).startsWith('alpha beta gamma\ndeltabeta epsilon'), `ctrl-drag copy: ${JSON.stringify(await text())}`);
+    await reset([[6, 10]]);
+    await drag(7, 9);
+    check((await text()) === DOC && (await sel()) === '[[6,10]]', `drop inside the selection changed something: ${await sel()}`);
+    await reset([[6, 10]]);
+    a = await p(8);
+    await mouse.click(a.x, a.y);
+    check((await sel()) === '[[8,8]]', `click inside the selection: ${await sel()}`);
+
+    // Gutter (the text padding until M6 adds gutters): click selects the line, drag extends by lines.
+    await reset();
+    const box = await page.locator(`#v${v}`).boundingBox();
+    const l2 = await p(33);
+    const l3 = await p(48);
+    await mouse.click(box!.x + 1, l2.y);
+    check((await sel()) === '[[31,46]]', `gutter click: ${await sel()}`);
+    await reset();
+    await mouse.move(box!.x + 1, l2.y);
+    await mouse.down();
+    await mouse.move(box!.x + 1, l3.y, { steps: 3 });
+    await mouse.up();
+    check((await sel()) === '[[31,57]]', `gutter drag: ${await sel()}`);
+
+    // Right-click: the contextmenu event gets the position; the cursor moves unless it lands in the selection.
+    await reset([[0, 5]]);
+    await t(ctx, 'menusReset');
+    a = await p(2);
+    await mouse.click(a.x, a.y, { button: 'right' });
+    check((await sel()) === '[[0,5]]', `right-click inside the selection moved it: ${await sel()}`);
+    a = await p(20);
+    await mouse.click(a.x, a.y, { button: 'right' });
+    check((await sel()) === '[[20,20]]', `right-click outside: ${await sel()}`);
+    const menus = await t(ctx, 'menusReset');
+    check(JSON.stringify(menus) === '[{"pos":2,"inSelection":true},{"pos":20,"inSelection":false}]', `contextmenu events ${JSON.stringify(menus)}`);
+
+    // Autoscroll: dragging below the viewport scrolls, faster further out, and extends the selection.
+    const w = await t(ctx, 'create', { doc: lines(300), width: 480, height: 200, top: 240 });
+    const wp = await t(ctx, 'pagePos', w, 10);
+    const wbox = await page.locator(`#v${w}`).boundingBox();
+    await mouse.move(wp.x, wp.y);
+    await mouse.down();
+    await mouse.move(wp.x, wbox!.y + wbox!.height + 10);
+    await t(ctx, 'step', 30);
+    const near = (await t(ctx, 'info', w)).scrollTop;
+    await mouse.move(wp.x, wbox!.y + wbox!.height + 80);
+    await t(ctx, 'step', 30);
+    const far = (await t(ctx, 'info', w)).scrollTop - near;
+    await mouse.up();
+    check(near > 0, 'autoscroll did not scroll');
+    check(far > near * 2, `autoscroll did not speed up with distance: ${near} then ${far}`);
+    const ws = (await t(ctx, 'sel', w)).ranges[0];
+    check(ws[0] === 10 && ws[1] > 20 * 69, `autoscroll selection ${JSON.stringify(ws)}`);
+    check(!(await t(ctx, 'mouse', w)).active, 'gesture still active after release');
+
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async touch() {
+    // Tap, long-press with selection handles, handle drag, and panning with inertia (plan §9.3).
+    const ctx = await open(1, 1000, 700, true);
+    const page = ctx.page;
+    const cdp: CDPSession = await ctx.context.newCDPSession(page);
+    const touch = (type: string, x?: number, y?: number) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: y!, id: 1 }] });
+    const v = await t(ctx, 'create', { doc: lines(200), width: 480, height: 200 });
+    const p = (pos: number): Promise<{ x: number; y: number }> => t(ctx, 'pagePos', v, pos);
+    let a = await p(12);
+    await touch('touchStart', a.x, a.y);
+    await touch('touchEnd');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[12,12]]', `tap: ${JSON.stringify(await t(ctx, 'sel', v))}`);
+    check(!(await t(ctx, 'mouse', v)).handles, 'tap showed handles');
+    // Long-press selects the word and shows handles.
+    a = await p(9);
+    await touch('touchStart', a.x, a.y);
+    await page.waitForTimeout(700);
+    await touch('touchEnd');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[8,18]]', `long-press: ${JSON.stringify(await t(ctx, 'sel', v))}`);
+    check((await t(ctx, 'mouse', v)).handles, 'long-press did not show handles');
+    await t(ctx, 'settle');
+    const err = await golden(ctx, 'touch-handles-dpr1', await shot(ctx, v));
+    check(!err, err);
+    // Dragging the end handle onto the next line extends the selection.
+    const h = await t(ctx, 'handlePos', v, 1);
+    const target = await p(69 + 30);
+    await touch('touchStart', h.x, h.y);
+    for (let k = 1; k <= 4; k++) await touch('touchMove', h.x + ((target.x - h.x) * k) / 4, h.y + ((target.y + (h.y - a.y) - h.y) * k) / 4);
+    await t(ctx, 'settle');
+    await touch('touchEnd');
+    const hs = (await t(ctx, 'sel', v)).ranges[0];
+    check(hs[0] === 8 && hs[1] === 69 + 30, `handle drag: ${JSON.stringify(hs)}`);
+    check((await t(ctx, 'mouse', v)).handles, 'handles hidden after a handle drag');
+    // A keyboard selection change hides them.
+    await t(ctx, 'setSel', v, [[0]]);
+    check(!(await t(ctx, 'mouse', v)).handles, 'handles still shown after another selection change');
+    // Pan up quickly, release: the content keeps scrolling (inertia), then stops.
+    a = await p(69 * 8);
+    const pan = async (dy: number): Promise<void> => {
+      await touch('touchStart', a.x, a.y);
+      for (let k = 1; k <= 6; k++) {
+        await touch('touchMove', a.x, a.y - (dy * k) / 6);
+        await page.waitForTimeout(8);
+      }
+      await touch('touchEnd');
+    };
+    await pan(120);
+    const atRelease = (await t(ctx, 'info', v)).scrollTop;
+    check(atRelease > 60, `pan did not scroll: ${atRelease}`);
+    await t(ctx, 'step', 120);
+    const after = (await t(ctx, 'info', v)).scrollTop;
+    check(after > atRelease + 20, `no inertia after the pan: ${atRelease} then ${after}`);
+    check(!(await t(ctx, 'mouse', v)).active, 'inertia did not stop');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[0,0]]', 'panning moved the cursor');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
   async caretSelection() {
     for (const dpr of [1, 2]) {
       const ctx = await open(dpr);
@@ -833,6 +1072,164 @@ const tests: Record<string, () => Promise<void>> = {
     await kb.press('Tab');
     check(!(await ev<boolean>('return view.hasFocus;')), 'Tab with tabFocusMode did not move focus');
 
+    check(errors.length === 0, errors.join('\n'));
+    await context.close();
+  },
+
+  async demoMultiCursor() {
+    // VS Code multi-cursor parity checklist (plan §20, M5 exit), driven through the demo's keymap
+    // with real keys and mouse events. Linux bindings: mod is Ctrl, Alt adds cursors.
+    const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => void (m.type() === 'error' && errors.push(m.text())));
+    await page.goto(`${origin}/apps/demo/dist/index.html`);
+    await page.waitForFunction(() => (window as any).view?.hasFocus);
+    const ev = <T>(fn: string): Promise<T> => page.evaluate(`(() => { const view = window.view; ${fn} })()`) as Promise<T>;
+    const text = () => ev<string>('return view.state.sliceDoc();');
+    const ranges = () => ev<string>('view._input._catchUp(); const s = view.state.selection; const r = []; for (let i = 0; i < s.count; i++) r.push([s.anchor(i), s.head(i)]); return JSON.stringify(r);');
+    const reset = async (doc: string, sel: number[][] = [[0]]) => {
+      await ev(`view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: ${JSON.stringify(doc)} } }); view.dispatch({ selection: { anchor: ${sel[0]![0]}, head: ${sel[0]![1] ?? sel[0]![0]} } }); view.focus(); view.scrollTo({ top: 0, left: 0 });`);
+      await page.waitForTimeout(550);
+    };
+    const at = (pos: number) => ev<{ x: number; y: number }>(`const c = view.coordsAtPos(${pos}); const r = view.dom.getBoundingClientRect(); return { x: r.left + c.left + view.metrics.cellW / view.metrics.dpr / 4, y: r.top + (c.top + c.bottom) / 2 };`);
+    const kb = page.keyboard;
+    const mouse = page.mouse;
+    const results: [string, boolean, string][] = [];
+    const item = async (name: string, fn: () => Promise<[boolean, string]>) => {
+      try {
+        const [ok, got] = await fn();
+        results.push([name, ok, got]);
+      } catch (e) {
+        results.push([name, false, String(e)]);
+      }
+    };
+    const DOC = 'let foo = 1;\nfoo += foo;\nconst food = foo;\n';
+
+    await item('Ctrl+D selects the word, then adds the next whole-word match', async () => {
+      await reset(DOC, [[5]]);
+      await kb.press('Control+d');
+      await kb.press('Control+d');
+      return [(await ranges()) === '[[4,7],[13,16]]', await ranges()];
+    });
+    await item('Ctrl+K Ctrl+D skips the last match and moves on', async () => {
+      await kb.press('Control+k');
+      await kb.press('Control+d');
+      return [(await ranges()) === '[[4,7],[20,23]]', await ranges()];
+    });
+    await item('typing replaces every selection; one undo reverts it', async () => {
+      await kb.type('bar');
+      const typed = await text();
+      await kb.press('Control+z');
+      return [typed === 'let bar = 1;\nfoo += bar;\nconst food = foo;\n' && (await text()) === DOC, typed];
+    });
+    await item('Ctrl+Shift+L selects all occurrences (whole words)', async () => {
+      await reset(DOC, [[5]]);
+      await kb.press('Control+Shift+l');
+      return [(await ranges()) === '[[4,7],[13,16],[20,23],[38,41]]', await ranges()];
+    });
+    await item('Ctrl+F2 changes all occurrences', async () => {
+      await reset(DOC, [[5]]);
+      await kb.press('Control+F2');
+      await kb.type('x');
+      return [(await text()) === 'let x = 1;\nx += x;\nconst food = x;\n', await text()];
+    });
+    await item('Escape removes secondary cursors, keeping the primary one', async () => {
+      await kb.press('Escape');
+      return [(await ranges()) === '[[5,5]]', await ranges()];
+    });
+    await item('Shift+Alt+Down / Up add cursors below and above', async () => {
+      await reset('abc\nabc\nabc\nabc', [[6]]);
+      await kb.press('Shift+Alt+ArrowDown');
+      await kb.press('Shift+Alt+ArrowUp');
+      return [(await ranges()) === '[[2,2],[6,6],[10,10]]', await ranges()];
+    });
+    await item('Backspace and arrows act on every cursor', async () => {
+      await kb.press('Backspace');
+      await kb.press('ArrowLeft');
+      await kb.type('>');
+      return [(await text()) === '>ac\n>ac\n>ac\nabc', await text()];
+    });
+    await item('Ctrl+U undoes the last cursor operation', async () => {
+      await reset('abc\nabc\nabc', [[1]]);
+      await kb.press('Shift+Alt+ArrowDown');
+      await kb.press('Shift+Alt+ArrowDown');
+      await kb.press('Control+u');
+      return [(await ranges()) === '[[1,1],[5,5]]', await ranges()];
+    });
+    await item('Alt+click adds a cursor; Alt+click on it removes it', async () => {
+      await reset('one two three', [[1]]);
+      const p = await at(5);
+      await kb.down('Alt');
+      await mouse.click(p.x, p.y);
+      const added = await ranges();
+      await page.waitForTimeout(550);
+      await mouse.click(p.x, p.y);
+      await kb.up('Alt');
+      return [added === '[[1,1],[5,5]]' && (await ranges()) === '[[1,1]]', `${added} then ${await ranges()}`];
+    });
+    await item('Shift+Alt+drag makes a box; Ctrl+Shift+Alt+Right widens it', async () => {
+      await reset('abcdef\nabcdef\nabcdef');
+      const a = await at(1);
+      const b = await at(17);
+      await kb.down('Shift');
+      await kb.down('Alt');
+      await mouse.move(a.x, a.y);
+      await mouse.down();
+      await mouse.move(b.x, b.y, { steps: 4 });
+      await mouse.up();
+      await kb.up('Alt');
+      await kb.up('Shift');
+      const box = await ranges();
+      await kb.press('Control+Shift+Alt+ArrowRight');
+      return [box === '[[1,3],[8,10],[15,17]]' && (await ranges()) === '[[1,4],[8,11],[15,18]]', `${box} then ${await ranges()}`];
+    });
+    await item('typing into a box types on every line', async () => {
+      await kb.type('Z');
+      return [(await text()) === 'aZef\naZef\naZef', await text()];
+    });
+    await item('Shift+Alt+I puts a cursor at each line end of the selection', async () => {
+      await reset('ab\ncd\nef', [[0, 7]]);
+      await kb.press('Shift+Alt+i');
+      await kb.type(';');
+      return [(await text()) === 'ab;\ncd;\nef;', await text()];
+    });
+    await item('copy with several cursors, paste with as many: one piece per cursor', async () => {
+      await reset('a1 b2 c3\n\n\n', [[0, 2]]);
+      await ev(`view.dispatch({ selection: view.state.selection.constructor.fromArrays([0, 3, 6], [2, 5, 8], 3, 2) });`);
+      await kb.press('Control+c');
+      await ev(`view.dispatch({ selection: view.state.selection.constructor.fromArrays([9, 10, 11], [9, 10, 11], 3, 2) });`);
+      await kb.press('Control+v');
+      await page.waitForTimeout(100);
+      return [(await text()) === 'a1 b2 c3\na1\nb2\nc3', await text()];
+    });
+    await item('double-click selects a word, triple-click the line', async () => {
+      await reset('alpha beta\ngamma');
+      const p = await at(7);
+      await mouse.dblclick(p.x, p.y);
+      const w = await ranges();
+      await page.waitForTimeout(550);
+      await mouse.click(p.x, p.y, { clickCount: 3 });
+      return [w === '[[6,10]]' && (await ranges()) === '[[0,11]]', `${w} then ${await ranges()}`];
+    });
+    await item('dragging a selection moves it; Ctrl+Z puts it back', async () => {
+      await reset('alpha beta\ngamma', [[0, 5]]);
+      const a = await at(2);
+      const b = await at(16);
+      await mouse.move(a.x, a.y);
+      await mouse.down();
+      await mouse.move(b.x, b.y, { steps: 5 });
+      await mouse.up();
+      const moved = await text();
+      await kb.press('Control+z');
+      return [moved === ' beta\ngammaalpha' && (await text()) === 'alpha beta\ngamma', moved];
+    });
+
+    const failed = results.filter((r) => !r[1]);
+    for (const [name, ok, got] of results) if (!ok || TIMING) console.log(`    ${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `: ${got}`}`);
+    check(failed.length === 0, `${failed.length} of ${results.length} parity items failed`);
     check(errors.length === 0, errors.join('\n'));
     await context.close();
   },

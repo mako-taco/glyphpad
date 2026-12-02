@@ -132,7 +132,7 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse }) {
     await fontReady;
     if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
     const parent = box(width, height, left, top);
@@ -157,6 +157,11 @@ const api = {
       font: { family: `"${FAMILY}"`, size },
       wheel: { smooth },
       theme,
+      mouse,
+    });
+    view.on('contextmenu', (_v, info) => {
+      api.menus.push({ pos: info.pos, inSelection: info.inSelection });
+      info.event.preventDefault();
     });
     parent.id = `v${views.length}`;
     views.push(view);
@@ -356,7 +361,8 @@ const api = {
   },
   /** Selection as [[anchor, head], …] and the main index. */
   sel(i) {
-    // selectionchange is async; read what the editor's next event would see.
+    // Pointer drags are sampled per frame; selectionchange is async: read what the next event would see.
+    settle();
     views[i]._input._catchUp();
     const s = views[i].state.selection;
     const ranges = [];
@@ -408,6 +414,22 @@ const api = {
     if (payload) dt.setData('application/x-glyphpad', payload);
     views[i].inputTarget.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     return settle();
+  },
+  menus: [],
+  menusReset() {
+    return api.menus.splice(0);
+  },
+  /** Gesture state: touch handles shown, drop caret position. */
+  mouse(i) {
+    const m = views[i]._mouse;
+    return { handles: m.handlesFor !== null && m.handlesFor === views[i].state.selection, dropPos: m.dropPos, active: m.active };
+  },
+  /** Page coordinates of a touch handle knob (0 start, 1 end). */
+  handlePos(i, end) {
+    const v = views[i];
+    const c = v._mouse.handleGeometry(v.state.selection, end);
+    const r = v.dom.getBoundingClientRect();
+    return { x: r.left + c.x, y: r.top + c.y };
   },
   destroy(i) {
     views[i].destroy();

@@ -61,6 +61,7 @@ export {
 } from './commands/history.js';
 export { builtinCommands, getCommand, isCommandEnabled, listCommands, runCommand } from './commands/registry.js';
 export * from './commands/selection.js';
+export { boxOf, boxSelectDown, boxSelection, boxSelectLeft, boxSelectRight, boxSelectUp, moveBox } from './commands/box.js';
 export { columnAt, posAtColumn } from './commands/text.js';
 
 // Struct-of-arrays containers
@@ -108,7 +109,8 @@ export {
 } from './render/pass.js';
 
 // View (plan §9.5, §9.6)
-export { EditorView, type EditorViewConfig, type FrameHold, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { EditorView, type ContextMenuListener, type EditorViewConfig, type FrameHold, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { classRunAt, extendByUnit, type ContextMenuInfo, type MouseOptions } from './view/mouse.js';
 export { CLIPBOARD_MIME, copyLinesPayload, copyPayload, cutSpec, pasteSpec, readPayload, type ClipboardPayload } from './view/clipboard.js';
 export { contextKey, ContextKeys, detectPlatform, type ContextKeyInfo, type ContextKeySpec, type ContextKeyType, type ContextListener, type ContextValue } from './view/context-keys.js';
 export { diffText, type TextDiff } from './view/input.js';

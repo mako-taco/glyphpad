@@ -42,6 +42,7 @@ import type { TextBuffer } from '../text/piece-tree.js';
 import { contextKey, ContextKeys, detectPlatform } from './context-keys.js';
 import { InputController } from './input.js';
 import { type FontOptions, type GridMetrics, measureFont } from './metrics.js';
+import { type ContextMenuInfo, MouseController, type MouseOptions } from './mouse.js';
 import { easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './scroll.js';
 import { StatsOverlay } from './stats-overlay.js';
 import { lightTheme, type ResolvedTheme, resolveTheme, type Theme } from './theme.js';
@@ -85,6 +86,8 @@ export interface EditorViewConfig {
   theme?: Partial<Theme>;
   scrollbars?: ScrollbarOptions;
   wheel?: WheelOptions;
+  /** Mouse and touch gestures (plan §9.2). */
+  mouse?: MouseOptions;
   /** Rows laid out above and below the viewport. Default 4. */
   overscan?: number;
   /** Text padding on the left, CSS px. Default 4. */
@@ -97,6 +100,7 @@ export interface EditorViewConfig {
 
 export type ViewEvent = 'scroll' | 'budgetexceeded' | 'passerror';
 export type ViewListener = (view: EditorView) => void;
+export type ContextMenuListener = (view: EditorView, info: ContextMenuInfo) => void;
 
 /** @pluginSurface Keeps frames coming while held (plan §7.5.4). */
 export interface FrameHold {
@@ -124,7 +128,6 @@ const AXIS_X = 1;
 const AXIS_Y = 2;
 const DRAG_V = 1;
 const DRAG_H = 2;
-const POINTER_SELECT = 3;
 
 // Rectangle colors by palette index: a uint32 color above 2^31 passed to a call that isn't inlined is boxed (MEM-2).
 const PAL_THUMB = 0;
@@ -236,7 +239,12 @@ export class EditorView implements FrameClient, IdleTask {
   private _widthLine = 0;
   private _widthsChanged = false;
   private readonly _upload = new Float64Array(2);
-  private readonly _listeners: Record<ViewEvent, ViewListener[]> = { scroll: [], budgetexceeded: [], passerror: [] };
+  private readonly _listeners: Record<ViewEvent, ViewListener[]> & { contextmenu: ContextMenuListener[] } = {
+    scroll: [],
+    budgetexceeded: [],
+    passerror: [],
+    contextmenu: [],
+  };
   // GPU passes (§7.5): the frame graph exists only while the configuration has a renderPass.
   private readonly _frame = new FrameData();
   private _graph: FrameGraph | null = null;
@@ -261,6 +269,7 @@ export class EditorView implements FrameClient, IdleTask {
   /** Command lookup and execution over plugin, view and headless commands (§10). */
   readonly commands: ViewCommandRegistry;
   private readonly _input: InputController;
+  private readonly _mouse: MouseController;
   private readonly _ctxSlots: Int32Array;
   private _ctxPlugins: readonly { readonly slot: number; readonly compute: (view: EditorView) => unknown }[] = [];
   private _ctxPluginSpecs: unknown = null;
@@ -333,11 +342,8 @@ export class EditorView implements FrameClient, IdleTask {
     this._input.attach((target, type, fn) => this._listen(target, type, fn));
     this._addScrollbarLayer();
     this._listen(dom, 'wheel', (e) => this._onWheel(e as WheelEvent), { passive: false });
-    this._listen(canvas, 'mousedown', (e) => e.preventDefault());
-    this._listen(canvas, 'pointerdown', (e) => this._onPointerDown(e as PointerEvent));
-    this._listen(canvas, 'pointermove', (e) => this._onPointerMove(e as PointerEvent));
-    this._listen(canvas, 'pointerup', (e) => this._onPointerUp(e as PointerEvent));
-    this._listen(canvas, 'pointercancel', (e) => this._onPointerUp(e as PointerEvent));
+    this._mouse = new MouseController(this, config.mouse);
+    this._mouse.attach((target, type, fn, capture) => this._listen(target, type, fn, capture ? { capture } : undefined));
     this._ctxSlots = this._declareContext();
     this.context._refresh = () => this._refreshContext();
     this.context._stale = true;
@@ -581,9 +587,14 @@ export class EditorView implements FrameClient, IdleTask {
     return posAtCellColumn(doc, line, col, this.state.tabSize);
   }
 
-  /** Adds a listener; returns a function that removes it. */
-  on(type: ViewEvent, fn: ViewListener): () => void {
-    const list = this._listeners[type];
+  /**
+   * Adds a listener; returns a function that removes it. `contextmenu` listeners get the position
+   * and the native event (call `preventDefault()` on it to replace the browser menu).
+   */
+  on(type: ViewEvent, fn: ViewListener): () => void;
+  on(type: 'contextmenu', fn: ContextMenuListener): () => void;
+  on(type: ViewEvent | 'contextmenu', fn: ViewListener | ContextMenuListener): () => void {
+    const list = this._listeners[type] as (ViewListener | ContextMenuListener)[];
     list.push(fn);
     return () => {
       const i = list.indexOf(fn);
@@ -753,39 +764,16 @@ export class EditorView implements FrameClient, IdleTask {
     this._afterUpdate();
   }
 
-  /** @cold Click places the cursor (shift extends) and focuses the editor; dragging extends. */
-  private _onPointerDown(e: PointerEvent): void {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    this.focus();
-    const pos = this._posAtEvent(e);
-    const sel = this.state.selection;
-    const anchor = e.shiftKey ? sel.anchor(sel.main) : pos;
-    this._drag = POINTER_SELECT;
-    this.canvas.setPointerCapture(e.pointerId);
-    this.dispatch({ selection: { anchor, head: pos }, userEvent: 'select.pointer', scrollIntoView: true });
+  /** @internal The drop caret or touch handles changed. */
+  _markSelection(): void {
+    this._dirty.front.flags |= DIRTY_SELECTION;
+    this.scheduler.request(this);
   }
 
-  /** @cold */
-  private _onPointerMove(e: PointerEvent): void {
-    if (this._drag !== POINTER_SELECT) return;
-    const pos = this._posAtEvent(e);
-    const sel = this.state.selection;
-    if (sel.count === 1 && sel.head(0) === pos) return;
-    this.dispatch({ selection: { anchor: sel.anchor(sel.main), head: pos }, userEvent: 'select.pointer', scrollIntoView: true });
-  }
-
-  /** @cold */
-  private _onPointerUp(e: PointerEvent): void {
-    if (this._drag !== POINTER_SELECT) return;
-    this._drag = 0;
-    if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
-  }
-
-  /** @cold */
-  private _posAtEvent(e: MouseEvent): number {
-    const r = this.dom.getBoundingClientRect();
-    return this.posAtCoords({ x: e.clientX - r.left, y: e.clientY - r.top });
+  /** @internal */
+  _emitContextMenu(info: ContextMenuInfo): void {
+    const list = this._listeners.contextmenu;
+    for (let i = 0; i < list.length; i++) list[i]!(this, info);
   }
 
   /** @cold */
@@ -1221,6 +1209,7 @@ export class EditorView implements FrameClient, IdleTask {
       this._left = this._fromLeft + (this._toLeft - this._fromLeft) * e;
       if (k >= 1) this._animating = false;
     }
+    if (this._mouse.active) this._mouse.sample(time);
     if (this._dragPending) {
       this._dragPending = false;
       const track = this._thumbFor(this._drag);
@@ -1551,6 +1540,8 @@ export class EditorView implements FrameClient, IdleTask {
     let n = this._selectionRects(0, focused ? PAL_SELECTION : PAL_SELECTION_INACTIVE);
     s.underRects = n;
     if (focused && this._caretOn) n = this._caretRects(n);
+    if (this._mouse.dropPos >= 0) n = this._dropCaret(n);
+    if (this._mouse.handlesFor !== null) n = this._handleRects(n);
     if (this._input.composing) n = this._compositionRects(n);
     s.textRects = n - s.underRects;
     n = this._buildScrollbars(n);
@@ -1641,6 +1632,32 @@ export class EditorView implements FrameClient, IdleTask {
       if (line < first) continue;
       if (line > last) break;
       n = this._cellRect(n, line, g[i * 6 + 5]!, -1, w, 0, PAL_CARET);
+    }
+    return n;
+  }
+
+  /** @cold The drop caret while dragging a selection. */
+  private _dropCaret(n: number): number {
+    const doc = this.state.doc;
+    const pos = Math.min(this._mouse.dropPos, doc.length);
+    const line = doc.lineNumberAt(pos);
+    const w = Math.max(1, Math.round(2 * this.metrics.dpr)) | 0;
+    return this._cellRect(n, line, cellColumnAt(doc, doc.lineStart(line), pos, this.state.tabSize), -1, w, 0, PAL_CARET);
+  }
+
+  /** @cold Touch selection handles: a knob below each end of the main range (plan §9.3). */
+  private _handleRects(n: number): number {
+    const mouse = this._mouse;
+    const sel = this.state.selection;
+    if (mouse.handlesFor !== sel) {
+      mouse.handlesFor = null;
+      return n;
+    }
+    const dpr = this.metrics.dpr;
+    const size = Math.round(mouse.handleSize * dpr) | 0;
+    for (let end = 0; end < 2; end++) {
+      const c = mouse.handleGeometry(sel, end);
+      n = this._rectAt(n, Math.round(c.x * dpr - size / 2) | 0, Math.round(c.y * dpr - size / 2) | 0, size, size, PAL_CARET);
     }
     return n;
   }

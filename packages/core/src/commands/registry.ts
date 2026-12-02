@@ -2,6 +2,7 @@ import type { EditorState } from '../state/transaction.js';
 import { commands, type AnyStateCommand, type CommandInfo, type CommandCategory, type CommandTarget } from './command.js';
 import * as edit from './editing.js';
 import { redo, redoDepth, redoSelection, redoSelectionDepth, undo, undoDepth, undoSelection, undoSelectionDepth } from './history.js';
+import * as box from './box.js';
 import * as sel from './selection.js';
 
 // Built-in command catalog (plan §10.1): headless commands with stable `editor.*` ids. View
@@ -29,9 +30,15 @@ export const builtinCommands: readonly CommandInfo[] = [
   info('clearSecondaryCursors', 'Remove Secondary Cursors', 'selection', sel.clearSecondaryCursors, multiCursor),
   info('addCursorAbove', 'Add Cursor Above', 'selection', sel.addCursorAbove),
   info('addCursorBelow', 'Add Cursor Below', 'selection', sel.addCursorBelow),
-  info('splitSelectionIntoLines', 'Add Cursors to Line Ends', 'selection', sel.splitSelectionIntoLines),
+  info('splitSelectionIntoLines', 'Split Selection into Lines', 'selection', sel.splitSelectionIntoLines),
   info('selectNextOccurrence', 'Add Selection to Next Find Match', 'selection', sel.selectNextOccurrence),
   info('selectAllOccurrences', 'Select All Occurrences', 'selection', sel.selectAllOccurrences),
+  info('skipOccurrence', 'Move Last Selection to Next Find Match', 'selection', sel.skipOccurrence),
+  info('addCursorsToLineEnds', 'Add Cursors to Line Ends', 'selection', sel.addCursorsToLineEnds),
+  info('boxSelectUp', 'Column Select Up', 'selection', box.boxSelectUp),
+  info('boxSelectDown', 'Column Select Down', 'selection', box.boxSelectDown),
+  info('boxSelectLeft', 'Column Select Left', 'selection', box.boxSelectLeft),
+  info('boxSelectRight', 'Column Select Right', 'selection', box.boxSelectRight),
   info('undoSelection', 'Cursor Undo', 'selection', undoSelection, (s) => undoSelectionDepth(s) > 0),
   info('redoSelection', 'Cursor Redo', 'selection', redoSelection, (s) => redoSelectionDepth(s) > 0),
 

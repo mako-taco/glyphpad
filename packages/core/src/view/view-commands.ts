@@ -1,3 +1,4 @@
+import { moveBox } from '../commands/box.js';
 import { commands, type CommandInfo, type CommandTarget } from '../commands/command.js';
 import { insertText } from '../commands/editing.js';
 import { builtinCommands } from '../commands/registry.js';
@@ -84,6 +85,8 @@ export const viewCommands: readonly CommandInfo[] = [
   viewCommand('cursorPageDown', 'Cursor Page Down', 'cursor', (v) => pageMove(v, 1, false)),
   viewCommand('selectPageUp', 'Select Page Up', 'cursor', (v) => pageMove(v, -1, true)),
   viewCommand('selectPageDown', 'Select Page Down', 'cursor', (v) => pageMove(v, 1, true)),
+  viewCommand('boxSelectPageUp', 'Column Select Page Up', 'selection', (v) => moveBox(v, -pageLines(v), 0, 'editor.boxSelectPageUp')),
+  viewCommand('boxSelectPageDown', 'Column Select Page Down', 'selection', (v) => moveBox(v, pageLines(v), 0, 'editor.boxSelectPageDown')),
   viewCommand('scrollToLine', 'Scroll to Line', 'view', (v, args) => {
     const a = args as ScrollToLineArgs | undefined;
     if (!a || !(a.line >= 0)) return false;

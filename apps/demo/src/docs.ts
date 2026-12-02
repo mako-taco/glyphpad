@@ -1,7 +1,8 @@
 // Demo documents. The large ones are generated on demand.
 
-const SAMPLE = `// glyphpad M4: VS Code-style keys through @glyphpad/keys. Try Ctrl/Cmd+D, Alt+Up/Down, Ctrl/Cmd+/,
-// Ctrl/Cmd+K Ctrl/Cmd+C, Shift+Alt+Down and F1 for the command palette. Scroll with the wheel.
+const SAMPLE = `// glyphpad M5: mouse and multiple cursors. Double- or triple-click and drag, Alt/Option+click to add
+// a cursor, Shift+Alt+drag for a box, drag a selection to move it (Ctrl/Option copies). Keys: Ctrl/Cmd+D,
+// Ctrl/Cmd+Shift+L, Shift+Alt+I, Alt+Up/Down, Ctrl/Cmd+/ and F1 for the command palette.
 import { EditorState } from 'glyphpad';
 
 interface Point {

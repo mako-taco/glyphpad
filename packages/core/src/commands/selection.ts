@@ -256,7 +256,7 @@ function addCursorVertical(id: string, dir: -1 | 1): StateCommand {
 export const addCursorAbove = addCursorVertical('editor.addCursorAbove', -1);
 export const addCursorBelow = addCursorVertical('editor.addCursorBelow', 1);
 
-/** Splits each multi-line range into one range per line (VS Code's "add cursors to line ends"). */
+/** Splits each multi-line range into one range per line, keeping the text selected. */
 export const splitSelectionIntoLines: StateCommand = (target) => {
   const { state } = target;
   const doc = state.doc;
@@ -319,22 +319,69 @@ export const selectNextOccurrence: StateCommand = (target) => {
     }
     return setSelection(target, builder.finish(sel.main), 'editor.selectNextOccurrence');
   }
-  const text = state.sliceDoc();
   const n = q.text.length;
-  let found = -1;
-  for (let from = sel.to(sel.count - 1), pass = 0; pass < 2 && found < 0; pass++, from = 0) {
-    for (let at = text.indexOf(q.text, from); at >= 0; at = text.indexOf(q.text, at + 1)) {
-      if (pass === 1 && at >= sel.to(sel.count - 1)) break;
-      if (!q.wholeWord || isWholeWord(state, at, at + n)) {
-        if (!rangeSelected(state.selection, at, at + n)) found = at;
-        break;
-      }
-    }
-  }
+  const found = nextOccurrence(state, q, sel.to(sel.count - 1));
   if (found < 0) return false;
   for (let i = 0; i < sel.count; i++) builder.add(sel.anchor(i), sel.head(i));
   builder.add(found, found + n);
   return setSelection(target, builder.finish(), 'editor.selectNextOccurrence');
+};
+
+/** The next unselected occurrence of `q` at or after `after`, wrapping once; -1 when none. */
+function nextOccurrence(state: EditorState, q: { text: string; wholeWord: boolean }, after: number): number {
+  const text = state.sliceDoc();
+  const n = q.text.length;
+  for (let from = after, pass = 0; pass < 2; pass++, from = 0) {
+    for (let at = text.indexOf(q.text, from); at >= 0; at = text.indexOf(q.text, at + 1)) {
+      if (pass === 1 && at >= after) break;
+      if (!q.wholeWord || isWholeWord(state, at, at + n)) return rangeSelected(state.selection, at, at + n) ? -1 : at;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Ctrl+K Ctrl+D: moves the main range to the next occurrence of its text, so an unwanted match
+ * can be skipped while adding occurrences.
+ */
+export const skipOccurrence: StateCommand = (target) => {
+  const { state } = target;
+  const sel = state.selection;
+  const q = occurrenceQuery(state);
+  if (!q || q.text.length === 0) return false;
+  const found = nextOccurrence(state, q, q.to);
+  if (found < 0) return false;
+  for (let i = 0; i < sel.count; i++) if (i !== sel.main) builder.add(sel.anchor(i), sel.head(i));
+  builder.add(found, found + q.text.length);
+  return setSelection(target, builder.finish(builder.count - 1), 'editor.skipOccurrence');
+};
+
+/**
+ * VS Code's Shift+Alt+I: a cursor at the end of every line each non-empty range touches (a line
+ * the range only reaches at column 0 is left out); empty cursors stay where they are.
+ */
+export const addCursorsToLineEnds: StateCommand = (target) => {
+  const { state } = target;
+  const doc = state.doc;
+  const sel = state.selection;
+  let main = 0;
+  for (let i = 0; i < sel.count; i++) {
+    if (sel.isEmpty(i)) {
+      if (i === sel.main) main = builder.count;
+      builder.add(sel.head(i));
+      continue;
+    }
+    const from = sel.from(i);
+    const to = sel.to(i);
+    const fromLine = doc.lineNumberAt(from);
+    let toLine = doc.lineNumberAt(to);
+    if (toLine > fromLine && to === doc.lineStart(toLine)) toLine--;
+    for (let line = fromLine; line <= toLine; line++) {
+      if (i === sel.main) main = builder.count;
+      builder.add(doc.lineEnd(line));
+    }
+  }
+  return setSelection(target, builder.finish(main), 'editor.addCursorsToLineEnds');
 };
 
 function rangeSelected(sel: SelectionSet, from: number, to: number): boolean {
