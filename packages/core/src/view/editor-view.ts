@@ -133,6 +133,7 @@ const CTX_KEYS: readonly (readonly [string, 'boolean' | 'number' | 'string', str
   ['isMac', 'boolean', 'Running on macOS or iOS'],
   ['isWindows', 'boolean', 'Running on Windows'],
   ['isLinux', 'boolean', 'Running on Linux'],
+  ['tabFocusMode', 'boolean', 'Tab moves focus instead of being bound'],
 ];
 const CTX_EDITOR_FOCUS = 0;
 const CTX_EDITOR_TEXT_FOCUS = 1;
@@ -146,6 +147,7 @@ const CTX_CAN_REDO = 9;
 const CTX_IS_MAC = 12;
 const CTX_IS_WINDOWS = 13;
 const CTX_IS_LINUX = 14;
+const CTX_TAB_FOCUS_MODE = 15;
 
 export class EditorView implements FrameClient, IdleTask {
   readonly dom: HTMLDivElement;
@@ -464,6 +466,15 @@ export class EditorView implements FrameClient, IdleTask {
   /** An IME composition is in progress. */
   get isComposing(): boolean {
     return this._input.composing;
+  }
+
+  /** Tab moves focus: a context key (`tabFocusMode`) that binding layers check before binding Tab. */
+  get tabFocusMode(): boolean {
+    return this.context.get('tabFocusMode') === true;
+  }
+
+  set tabFocusMode(on: boolean) {
+    this.context.setSlot(this._ctxSlots[CTX_TAB_FOCUS_MODE]!, on);
   }
 
   focus(): void {

@@ -4,11 +4,12 @@
 // and .d.ts files from tsc.
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 
 const pkgDir = resolve(process.argv[2] ?? '.');
+const pkg = JSON.parse(readFileSync(resolve(pkgDir, 'package.json'), 'utf8'));
 const require = createRequire(import.meta.url);
 
 rmSync(resolve(pkgDir, 'dist'), { recursive: true, force: true });
@@ -34,6 +35,21 @@ await Promise.all([
   // Whitespace is kept so profiles and allocation samples point at readable lines.
   build({ ...common, outfile: resolve(pkgDir, 'dist/index.bench.js'), define: { __DEV__: 'false', __BENCH__: 'true' } }),
 ]);
+
+// Subpath entries (`buildEntries` in package.json) import the main entry as the package itself,
+// so a page that loads both gets one copy of it.
+const external = {
+  name: 'main-entry-external',
+  setup(b) {
+    b.onResolve({ filter: /^\.\/index\.js$/ }, () => ({ path: pkg.name, external: true }));
+  },
+};
+await Promise.all(
+  (pkg.buildEntries ?? []).flatMap((name) => [
+    build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.js`), define: { __DEV__: 'false', __BENCH__: 'false' }, minifyWhitespace: true, plugins: [external] }),
+    build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.dev.js`), define: { __DEV__: 'true', __BENCH__: 'false' }, plugins: [external] }),
+  ]),
+);
 
 const tsc = resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
 execFileSync(process.execPath, [tsc, '-p', resolve(pkgDir, 'tsconfig.build.json')], { stdio: 'inherit' });

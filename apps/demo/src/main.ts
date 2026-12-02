@@ -1,5 +1,6 @@
 import { EditorState, EditorView, darkTheme, history, lightTheme } from '../../../packages/core/src/index.js';
 import { longLine, manyLines, sampleDoc } from './docs.js';
+import { Shell } from './keymap/shell.js';
 import { MetricsRecorder } from './metrics/recorder.js';
 import type { MetricsExport } from './metrics/schema.js';
 import { formatSummary } from './metrics/summary.js';
@@ -13,6 +14,7 @@ const themeSel = $<HTMLSelectElement>('theme');
 const sizeSel = $<HTMLSelectElement>('size');
 const statsBox = $<HTMLInputElement>('stats');
 const status = $<HTMLSpanElement>('status');
+const shell = new Shell($<HTMLSpanElement>('keys-status'));
 
 const docs: Record<string, () => string> = {
   sample: sampleDoc,
@@ -25,7 +27,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history()] });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history(), shell.extensions] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }
@@ -55,6 +57,7 @@ function mount(): void {
     theme: theme(),
     statsOverlay: statsBox.checked,
   });
+  shell.view = view;
   view.focus();
   (window as unknown as { view: EditorView | null }).view = view;
 }

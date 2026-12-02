@@ -85,6 +85,60 @@
         font: 11px/1.4 ui-monospace, Menlo, monospace;
         white-space: pre-wrap;
       }
+      .palette {
+        position: fixed;
+        top: 56px;
+        left: 50%;
+        z-index: 10;
+        width: min(640px, calc(100vw - 24px));
+        transform: translateX(-50%);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: var(--bar);
+        box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
+        overflow: hidden;
+      }
+      .palette input {
+        width: 100%;
+        padding: 8px 10px;
+        border: 0;
+        border-bottom: 1px solid var(--border);
+        background: transparent;
+        color: inherit;
+        outline: none;
+      }
+      .palette ul {
+        margin: 0;
+        padding: 4px 0;
+        max-height: 50vh;
+        overflow: auto;
+        list-style: none;
+      }
+      .palette li {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        padding: 4px 10px;
+        cursor: pointer;
+      }
+      .palette li[aria-selected='true'] {
+        background: #0060c0;
+        color: #fff;
+      }
+      .palette li.disabled {
+        opacity: 0.5;
+      }
+      .palette li code {
+        opacity: 0.6;
+        font-size: 11px;
+      }
+      .palette li kbd {
+        margin-left: auto;
+        font: 11px ui-monospace, Menlo, monospace;
+      }
+      #keys-status {
+        font-variant-numeric: tabular-nums;
+      }
       #editor {
         position: relative;
         flex: 1;
@@ -95,7 +149,7 @@
   <body>
     <header>
       <h1>glyphpad</h1>
-      <span class="note">M3: type, click, drag-select, IME, paste and platform undo. No keymap yet, so shortcuts beyond the platform's own come with the binding layer.</span>
+      <span class="note">M4: VS Code-style bindings through <code>@glyphpad/keys</code>. Press <kbd>F1</kbd> for the command palette.</span>
       <label>
         Document
         <select id="doc">
@@ -122,6 +176,7 @@
       </label>
       <label><input id="stats" type="checkbox" checked /> Stats overlay</label>
       <button id="record" type="button" title="Record frame timings and input (⌥⇧R, or ?record=10 in the URL)">● Record</button>
+      <span id="keys-status" aria-live="polite"></span>
       <span id="status"></span>
     </header>
     <div id="metrics" hidden>

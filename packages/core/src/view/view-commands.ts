@@ -120,6 +120,10 @@ export const viewCommands: readonly CommandInfo[] = [
     v.blur();
     return true;
   }),
+  viewCommand('toggleTabFocusMode', 'Toggle Tab Key Moves Focus', 'view', (v) => {
+    v.tabFocusMode = !v.tabFocusMode;
+    return true;
+  }),
   viewCommand('cursorTopOfViewport', 'Cursor to Top of Viewport', 'cursor', (v) => viewportMove(v, 0, false)),
   viewCommand('cursorMiddleOfViewport', 'Cursor to Middle of Viewport', 'cursor', (v) => viewportMove(v, 1, false)),
   viewCommand('cursorBottomOfViewport', 'Cursor to Bottom of Viewport', 'cursor', (v) => viewportMove(v, 2, false)),

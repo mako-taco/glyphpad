@@ -40,6 +40,8 @@ jobs:
         run: pnpm build
       - name: Production bundle has no dev checks (MEM-6)
         run: pnpm check:prod-bundle
+      - name: "Keys: zero allocation over 10k keystrokes"
+        run: pnpm keys:alloc
       - name: Size budgets
         run: pnpm size
       - name: Demo build

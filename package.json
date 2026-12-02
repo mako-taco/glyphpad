@@ -14,13 +14,14 @@
     "test:watch": "vitest",
     "size": "size-limit",
     "check:prod-bundle": "node scripts/check-prod-bundle.mjs",
-    "ci": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:prod-bundle && pnpm size",
+    "keys:alloc": "node --import tsx scripts/keys-alloc.ts",
+    "ci": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:prod-bundle && pnpm keys:alloc && pnpm size",
     "spike:d1": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d1-text-buffer/bench.ts",
     "spike:d16": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d16-frame-loop/bench.ts",
     "spike:soa": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/soa-containers/bench.ts",
     "spike:m1b": "pnpm build && node --expose-gc --max-semi-space-size=256 --max-old-space-size=8192 --import tsx spikes/m1b-commands/bench.ts",
     "spike:browser": "tsx spikes/browser/run.ts",
-    "test:browser": "pnpm build && tsx tests/browser/run.ts",
+    "test:browser": "pnpm build && pnpm demo:build && tsx tests/browser/run.ts",
     "demo:build": "pnpm --filter @glyphpad/demo run build",
     "metrics:summary": "tsx apps/demo/scripts/summarize-metrics.ts"
   },
@@ -47,6 +48,14 @@
       "name": "@glyphpad/keys",
       "path": "packages/keys/dist/index.js",
       "limit": "6 KB"
+    },
+    {
+      "name": "@glyphpad/keys/editor (adapter)",
+      "path": "packages/keys/dist/editor.js",
+      "ignore": [
+        "@glyphpad/keys"
+      ],
+      "limit": "1 KB"
     }
   ],
   "pnpm": {

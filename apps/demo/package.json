@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Demo page for the M2 renderer: large documents, themes and the stats overlay.",
+  "description": "Demo editor: glyphpad with the @glyphpad/keys VS Code keymap, a command palette, large documents, themes and the stats overlay.",
   "dependencies": {
     "@glyphpad/keys": "workspace:*",
     "glyphpad": "workspace:*"

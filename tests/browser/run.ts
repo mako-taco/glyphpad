@@ -582,6 +582,88 @@ const tests: Record<string, () => Promise<void>> = {
     }
   },
 
+  async demoKeymap() {
+    // The demo build with the VS Code keymap through @glyphpad/keys (Linux bindings: mod is Ctrl).
+    const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => void (m.type() === 'error' && errors.push(m.text())));
+    await page.goto(`${origin}/apps/demo/dist/index.html`);
+    await page.waitForFunction(() => (window as any).view?.hasFocus);
+    const ev = <T>(fn: string): Promise<T> => page.evaluate(`(() => { const view = window.view; ${fn} })()`) as Promise<T>;
+    const text = () => ev<string>('return view.state.sliceDoc();');
+    const cursors = () => ev<number>('view._input._catchUp(); return view.state.selection.count;');
+    const reset = (doc: string, at = 0) => ev(`view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: ${JSON.stringify(doc)} }, selection: { anchor: ${at} } }); view.focus();`);
+    const kb = page.keyboard;
+
+    await reset('foo bar foo\nline two\nfoo end');
+    for (let i = 0; i < 3; i++) await kb.press('Control+d');
+    check((await cursors()) === 3, `Ctrl+D ×3 made ${await cursors()} cursors`);
+    await kb.type('X');
+    check((await text()) === 'X bar X\nline two\nX end', `typing over occurrences: ${JSON.stringify(await text())}`);
+    await kb.press('Escape');
+    check((await cursors()) === 1, 'Escape (editor.cancel) kept secondary cursors');
+    await kb.press('Control+z');
+    check((await text()) === 'foo bar foo\nline two\nfoo end', `Ctrl+Z: ${JSON.stringify(await text())}`);
+
+    await reset('one\ntwo\nthree');
+    await kb.press('Alt+ArrowDown');
+    check((await text()) === 'two\none\nthree', `Alt+Down: ${JSON.stringify(await text())}`);
+    // Linux: copy line is Ctrl+Shift+Alt+Down; Shift+Alt+Down adds a cursor below.
+    await kb.press('Control+Shift+Alt+ArrowDown');
+    check((await text()) === 'two\none\none\nthree', `Ctrl+Shift+Alt+Down: ${JSON.stringify(await text())}`);
+    await kb.press('Control+Shift+k');
+    check((await text()) === 'two\none\nthree', `Ctrl+Shift+K: ${JSON.stringify(await text())}`);
+
+    // A chord shows its pending state, then runs.
+    await reset('let a = 1;');
+    await kb.press('Control+k');
+    const hint = await page.textContent('#keys-status');
+    check(hint?.includes('Ctrl+K'), `pending chord hint: ${JSON.stringify(hint)}`);
+    await kb.press('Control+c');
+    check((await text()) === '// let a = 1;', `Ctrl+K Ctrl+C: ${JSON.stringify(await text())}`);
+    check((await page.textContent('#keys-status')) === '', 'pending hint not cleared');
+    await kb.press('Control+/');
+    check((await text()) === 'let a = 1;', `Ctrl+/: ${JSON.stringify(await text())}`);
+
+    // Arrows and word motion are bound commands now.
+    await reset('alpha beta gamma');
+    await kb.press('Control+ArrowRight');
+    await kb.press('Control+Shift+ArrowRight');
+    await kb.type('Z');
+    check((await text()) === 'alphaZ gamma', `Ctrl+Right, Ctrl+Shift+Right, type: ${JSON.stringify(await text())}`);
+
+    // Palette: F1, filter, Enter runs the command and gives focus back to the editor.
+    await reset('shout');
+    await kb.press('Control+a');
+    await kb.press('F1');
+    check(await page.isVisible('.palette'), 'F1 did not open the palette');
+    const shortcut = await page.textContent('.palette li:has(code:text-is("editor.selectAll")) kbd');
+    check(shortcut === 'Ctrl+A', `palette shortcut for selectAll: ${JSON.stringify(shortcut)}`);
+    await kb.type('uppercase');
+    await kb.press('Enter');
+    check(!(await page.isVisible('.palette')), 'palette still open after Enter');
+    check((await text()) === 'SHOUT', `palette ran ${JSON.stringify(await text())}`);
+    check(await ev<boolean>('return view.hasFocus;'), 'editor lost focus after the palette');
+    await kb.press('Control+Shift+p');
+    check(await page.isVisible('.palette'), 'Ctrl+Shift+P did not open the palette');
+    await kb.press('ArrowDown');
+    await kb.press('Escape');
+    check(!(await page.isVisible('.palette')) && (await ev<boolean>('return view.hasFocus;')), 'Escape did not close the palette and refocus');
+
+    // Tab indents until tab-focus mode (Ctrl+M), then moves focus out.
+    await reset('x');
+    await kb.press('Tab');
+    check((await text()).length > 1, `Tab did not indent: ${JSON.stringify(await text())}`);
+    await kb.press('Control+m');
+    await kb.press('Tab');
+    check(!(await ev<boolean>('return view.hasFocus;')), 'Tab with tabFocusMode did not move focus');
+
+    check(errors.length === 0, errors.join('\n'));
+    await context.close();
+  },
+
   async longLine() {
     const ctx = await open(1);
     const doc = `short line\n${'0123456789abcdef'.repeat(65_536)}\nend`; // 1 MB line

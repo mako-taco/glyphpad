@@ -28,6 +28,7 @@ export default defineConfig({
         test: { name: 'lint-rules', include: ['tools/**/test/**/*.test.js'] },
       },
       {
+        define: { __DEV__: 'true', __BENCH__: 'false' },
         test: { name: 'demo', include: ['apps/demo/test/**/*.test.ts'] },
       },
     ],

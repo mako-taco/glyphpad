@@ -1,7 +1,7 @@
 // Demo documents. The large ones are generated on demand.
 
-const SAMPLE = `// glyphpad M3: a WebGL2 editor core with no keymap. Type, click, drag to select, use an IME,
-// cut, copy, paste and the platform's undo; arrows move natively. Scroll with the wheel or scrollbars.
+const SAMPLE = `// glyphpad M4: VS Code-style keys through @glyphpad/keys. Try Ctrl/Cmd+D, Alt+Up/Down, Ctrl/Cmd+/,
+// Ctrl/Cmd+K Ctrl/Cmd+C, Shift+Alt+Down and F1 for the command palette. Scroll with the wheel.
 import { EditorState } from 'glyphpad';
 
 interface Point {
