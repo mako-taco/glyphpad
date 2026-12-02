@@ -122,7 +122,7 @@ function trackpadStreams(): Record<string, [number, number, number][]> {
   let seed = 7;
   const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const fine: [number, number, number][] = [];
-  for (let t = 0; t < 1500; t += 4) fine.push([t, (rnd() - 0.5) * 0.3, 0.5 + 3.5 * Math.abs(Math.sin(t / 300)) + rnd() * 0.37]);
+  for (let ms = 0; ms < 1500; ms += 4) fine.push([ms, (rnd() - 0.5) * 0.3, 0.5 + 3.5 * Math.abs(Math.sin(ms / 300)) + rnd() * 0.37]);
   const flick: [number, number, number][] = [];
   let time = 0;
   for (; time < 200; time += 4) flick.push([time, 0, Math.round((1 + time / 6) * 2) / 2]);
