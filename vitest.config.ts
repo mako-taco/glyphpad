@@ -5,6 +5,8 @@ import { defineConfig } from 'vitest/config';
 // *.dev.test.ts exercise dev-only checks and run in the dev project only.
 export default defineConfig({
   test: {
+    // Property tests over large fixtures take several seconds on 2-core CI runners.
+    testTimeout: 30_000,
     projects: [
       {
         define: { __DEV__: 'true' },
