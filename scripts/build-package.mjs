@@ -1,6 +1,7 @@
 // Builds one package into dist/: a production bundle with __DEV__ = false
 // (dev checks dead-code-eliminated, MEM-6), a development bundle with
-// __DEV__ = true, and .d.ts files from tsc.
+// __DEV__ = true, a benchmark bundle with __BENCH__ = true (benchmark hooks),
+// and .d.ts files from tsc.
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -27,8 +28,11 @@ const common = {
 
 await Promise.all([
   // Production also drops whitespace and comments; identifiers stay unmangled for readable stacks.
-  build({ ...common, outfile: resolve(pkgDir, 'dist/index.js'), define: { __DEV__: 'false' }, minifyWhitespace: true }),
-  build({ ...common, outfile: resolve(pkgDir, 'dist/index.dev.js'), define: { __DEV__: 'true' } }),
+  build({ ...common, outfile: resolve(pkgDir, 'dist/index.js'), define: { __DEV__: 'false', __BENCH__: 'false' }, minifyWhitespace: true }),
+  build({ ...common, outfile: resolve(pkgDir, 'dist/index.dev.js'), define: { __DEV__: 'true', __BENCH__: 'false' } }),
+  // Benchmark build: production semantics plus the benchmark hooks (benchmark plan §4.2, §4.6).
+  // Whitespace is kept so profiles and allocation samples point at readable lines.
+  build({ ...common, outfile: resolve(pkgDir, 'dist/index.bench.js'), define: { __DEV__: 'false', __BENCH__: 'true' } }),
 ]);
 
 const tsc = resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc');

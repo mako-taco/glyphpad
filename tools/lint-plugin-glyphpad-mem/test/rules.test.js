@@ -23,6 +23,7 @@ tester.run('no-hot-alloc', noHotAlloc, {
     // Whole-file mode skips constructors, @cold functions and module scope.
     { code: 'const T = [1, 2]; class A { constructor() { this.x = []; } }', options: [{ wholeFile: true }] },
     { code: '/** @cold */ function setup() { return { a: 1 }; }', options: [{ wholeFile: true }] },
+    { code: '/** @cold */ function setup() { return () => ({ a: [1] }); }', options: [{ wholeFile: true }] },
     // Plain template without expressions is a constant.
     '/** @hot */ function f() { return `abc`; }',
   ],
@@ -42,6 +43,7 @@ tester.run('no-hot-alloc', noHotAlloc, {
     { code: 'class A { /** @hot */ m(a) { return a.subarray(1); } }', errors: [alloc] },
     { code: 'export const f = /** @hot */ (a) => [a];', errors: [alloc] },
     { code: 'function f() { return { a: 1 }; }', options: [{ wholeFile: true }], errors: [alloc] },
+    { code: '/** @cold */ function s() { /** @hot */ const f = () => ({}); return f; }', options: [{ wholeFile: true }], errors: [alloc] },
   ],
 });
 

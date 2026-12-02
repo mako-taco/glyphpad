@@ -18,6 +18,15 @@ const FORBIDDEN = [
   { name: '__DEV__ reference', re: /__DEV__/ },
 ];
 
+// Benchmark hooks (benchmark plan §4.6) ship only in the benchmark bundle; the production and
+// development bundles must not contain them, and the benchmark bundle must (so the test isn't vacuous).
+const BENCH_ONLY = [
+  { name: 'test clock', re: /flushIdle/ },
+  { name: 'GL spy', re: /createGLSpy/ },
+  { name: 'input injection', re: /injectWheel/ },
+  { name: 'per-stage performance marks', re: /performance\.mark\(/ },
+];
+
 const packages = ['packages/core'];
 let failed = false;
 for (const pkg of packages) {
@@ -33,7 +42,27 @@ for (const pkg of packages) {
       failed = true;
     }
   }
-  console.log(`${pkg}: production ${prod.length} B, development ${dev.length} B`);
+  const bench = readFileSync(`${pkg}/dist/index.bench.js`, 'utf8');
+  for (const { name, re } of BENCH_ONLY) {
+    for (const [label, text] of [
+      ['production', prod],
+      ['development', dev],
+    ]) {
+      if (re.test(text)) {
+        console.error(`FAIL ${pkg}: ${label} bundle contains ${name} (benchmark-only)`);
+        failed = true;
+      }
+    }
+    if (!re.test(bench)) {
+      console.error(`FAIL ${pkg}: benchmark bundle is missing ${name} (check is vacuous)`);
+      failed = true;
+    }
+  }
+  if (/__BENCH__/.test(prod) || /__BENCH__/.test(bench)) {
+    console.error(`FAIL ${pkg}: a bundle still references __BENCH__`);
+    failed = true;
+  }
+  console.log(`${pkg}: production ${prod.length} B, development ${dev.length} B, benchmark ${bench.length} B`);
 }
 if (failed) process.exit(1);
-console.log('production bundles contain no dev-check code');
+console.log('production bundles contain no dev-check or benchmark-hook code');

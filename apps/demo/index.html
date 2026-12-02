@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <base href="%BASE%" />
+    <link rel="icon" href="data:," />
+    <title>glyphpad demo</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bar: #f6f8fa;
+        --bar-fg: #1f2328;
+        --border: #d0d7de;
+      }
+      :root[data-theme='dark'] {
+        --bar: #252526;
+        --bar-fg: #cccccc;
+        --border: #3c3c3c;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+        background: var(--bar);
+        color: var(--bar-fg);
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 16px;
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      header .note {
+        opacity: 0.7;
+      }
+      header label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      select,
+      input {
+        font: inherit;
+      }
+      #status {
+        margin-left: auto;
+        font-variant-numeric: tabular-nums;
+        opacity: 0.8;
+      }
+      #editor {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>glyphpad</h1>
+      <span class="note">M2 renderer: grid layout, frame loop and scrolling. Editing arrives in later milestones.</span>
+      <label>
+        Document
+        <select id="doc">
+          <option value="sample">Code and Unicode sample</option>
+          <option value="lines">1,000,000 lines</option>
+          <option value="long">One 5 MB line</option>
+        </select>
+      </label>
+      <label>
+        Theme
+        <select id="theme">
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+      <label>
+        Font size
+        <select id="size">
+          <option>12</option>
+          <option selected>14</option>
+          <option>16</option>
+          <option>20</option>
+        </select>
+      </label>
+      <label><input id="stats" type="checkbox" checked /> Stats overlay</label>
+      <span id="status"></span>
+    </header>
+    <div id="editor"></div>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>

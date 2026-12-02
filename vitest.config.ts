@@ -9,11 +9,11 @@ export default defineConfig({
     testTimeout: 30_000,
     projects: [
       {
-        define: { __DEV__: 'true' },
+        define: { __DEV__: 'true', __BENCH__: 'true' },
         test: { name: 'core-dev', include: ['packages/core/test/**/*.test.ts'] },
       },
       {
-        define: { __DEV__: 'false' },
+        define: { __DEV__: 'false', __BENCH__: 'true' },
         test: {
           name: 'core-prod',
           include: ['packages/core/test/**/*.test.ts'],
@@ -21,7 +21,7 @@ export default defineConfig({
         },
       },
       {
-        define: { __DEV__: 'true' },
+        define: { __DEV__: 'true', __BENCH__: 'false' },
         test: { name: 'keys', include: ['packages/keys/test/**/*.test.ts'] },
       },
       {

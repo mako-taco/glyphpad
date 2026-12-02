@@ -1,0 +1,193 @@
+// Page side of the M2 browser tests: builds editors on the benchmark bundle in lockstep mode (test
+// clock, injected input, GL spy; benchmark plan §4.6) and answers the runner's queries.
+import { EditorView, GpuDevice, bench } from '../../packages/core/dist/index.bench.js';
+
+const FAMILY = 'JetBrains Mono Test';
+const clock = bench.useTestClock(document);
+const views = [];
+let spies = [];
+
+async function loadFont() {
+  const face = new FontFace(FAMILY, 'url(/tests/browser/fonts/JetBrainsMono-Regular.woff2)');
+  await face.load();
+  document.fonts.add(face);
+  await document.fonts.load(`14px "${FAMILY}"`);
+}
+const fontReady = loadFont();
+
+function box(width, height, left = 0, top = 0) {
+  const el = document.createElement('div');
+  el.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${width}px;height:${height}px`;
+  document.body.appendChild(el);
+  return el;
+}
+
+function wrap() {
+  return (gl) => {
+    const spy = bench.createGLSpy(gl);
+    spies.push(spy);
+    return spy.gl;
+  };
+}
+
+/** Steps frames until none is pending, running idle work between them. */
+function settle() {
+  let frames = 0;
+  for (let i = 0; i < 50; i++) {
+    frames += clock.settle();
+    clock.flushIdle();
+    if (!clock.framePending) break;
+  }
+  return frames;
+}
+
+async function loadImage(src) {
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  return img;
+}
+
+function px(img) {
+  const c = new OffscreenCanvas(img.width, img.height);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  return ctx.getImageData(0, 0, img.width, img.height).data;
+}
+
+function genLines(n, width = 60) {
+  const out = [];
+  const body = 'abcdefghij klmnop qrstuv wxyz ;{}()[]'.repeat(4).slice(0, width);
+  for (let i = 0; i < n; i++) out.push(`${String(i).padStart(7, '0')} ${body}`);
+  return out.join('\n');
+}
+
+const api = {
+  bench: bench !== null,
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true }) {
+    await fontReady;
+    if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
+    const parent = box(width, height, left, top);
+    const gpuOptions = spy ? { wrapContext: wrap() } : {};
+    if (!spy) spies.push(null);
+    let gpu;
+    if (shared === true) {
+      api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap() });
+      gpu = api.sharedDevice;
+    }
+    const view = new EditorView({
+      parent,
+      doc,
+      gpu,
+      gpuOptions,
+      font: { family: `"${FAMILY}"`, size },
+      wheel: { smooth },
+      theme,
+    });
+    parent.id = `v${views.length}`;
+    views.push(view);
+    settle();
+    return views.length - 1;
+  },
+  settle,
+  step(n = 1, ms = 1000 / 60) {
+    for (let i = 0; i < n; i++) clock.step(ms);
+  },
+  wheel(i, dx, dy, mode = 0, frames = 1) {
+    const handled = bench.injectWheel(views[i], dx, dy, mode, false, clock.time);
+    for (let f = 0; f < frames; f++) clock.step();
+    return handled;
+  },
+  scrollTo(i, top, left) {
+    views[i].scrollTo({ top, left });
+    return settle();
+  },
+  info(i) {
+    const v = views[i];
+    return {
+      scrollTop: v.scrollTop,
+      scrollLeft: v.scrollLeft,
+      maxScrollTop: v.maxScrollTop,
+      contentColumns: v.contentColumns,
+      cellW: v.metrics.cellW,
+      lineH: v.metrics.lineH,
+      dpr: v.metrics.dpr,
+      monospace: v.metrics.monospace,
+      frames: v.stats.frames,
+    };
+  },
+  /** GL spy of view `i`'s device (private devices; the shared device is the last spy created). */
+  spy(i) {
+    const spy = views[i].device === api.sharedDevice ? spies[spies.length - 1] : spies[i];
+    return { calls: { ...spy.calls }, uploadBytes: spy.uploadBytes, live: { ...spy.live } };
+  },
+  resetSpies() {
+    for (const s of spies) s.reset();
+  },
+  counters(i) {
+    return Array.from(views[i].stats.counters);
+  },
+  /** 600 frames of scrolling, for the allocation test: down `lines` lines and back, repeatedly. */
+  scrollLoop(i, frames, pxPerFrame) {
+    const v = views[i];
+    let dir = 1;
+    for (let f = 0; f < frames; f++) {
+      if (v.scrollTop + pxPerFrame > v.maxScrollTop || (dir < 0 && v.scrollTop - pxPerFrame < 0)) dir = -dir;
+      bench.injectWheel(v, 0, dir * pxPerFrame, 0, false, clock.time);
+      clock.step();
+    }
+    return v.scrollTop;
+  },
+  setClock(on) {
+    bench.setClock(on);
+  },
+  stats(i) {
+    return views[i].stats.summary();
+  },
+  loseContext(i) {
+    api.loseExt = views[i].device.gl.getExtension('WEBGL_lose_context');
+    api.loseExt.loseContext();
+  },
+  restoreContext() {
+    api.loseExt.restoreContext();
+  },
+  contextLost(i) {
+    return views[i].device.gl.isContextLost();
+  },
+  edit(i, from, to, insert) {
+    views[i].dispatch({ changes: { from, to, insert } });
+    return settle();
+  },
+  destroy(i) {
+    views[i].destroy();
+    views[i].dom.parentElement?.remove();
+  },
+  /** Mean absolute difference and share of pixels differing by more than 32 between two PNGs. */
+  async diff(a, b) {
+    const [ia, ib] = await Promise.all([loadImage(a), loadImage(b)]);
+    if (ia.width !== ib.width || ia.height !== ib.height) return { sizeMismatch: true, meanAbs: 255, pctOver32: 100 };
+    const da = px(ia);
+    const db = px(ib);
+    let sum = 0;
+    let over = 0;
+    const n = da.length / 4;
+    for (let p = 0; p < da.length; p += 4) {
+      const d = Math.max(Math.abs(da[p] - db[p]), Math.abs(da[p + 1] - db[p + 1]), Math.abs(da[p + 2] - db[p + 2]));
+      sum += d;
+      if (d > 32) over++;
+    }
+    return { meanAbs: sum / n, pctOver32: (100 * over) / n };
+  },
+  /** Fraction of pixels that differ from the background (ink coverage) in a PNG. */
+  async ink(src, bg = [255, 255, 255]) {
+    const d = px(await loadImage(src));
+    let ink = 0;
+    for (let p = 0; p < d.length; p += 4) {
+      if (Math.abs(d[p] - bg[0]) + Math.abs(d[p + 1] - bg[1]) + Math.abs(d[p + 2] - bg[2]) > 48) ink++;
+    }
+    return ink / (d.length / 4);
+  },
+};
+
+window.t = api;
+window.tReady = fontReady.then(() => true);

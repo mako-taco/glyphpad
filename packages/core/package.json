@@ -8,6 +8,7 @@
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
+      "bench": "./dist/index.bench.js",
       "development": "./dist/index.dev.js",
       "default": "./dist/index.js"
     }

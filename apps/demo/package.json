@@ -3,9 +3,13 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Demo editor (core + @glyphpad/keys + VS Code keymap). Scaffold only until M4.",
+  "description": "Demo page for the M2 renderer: large documents, themes and the stats overlay.",
   "dependencies": {
     "@glyphpad/keys": "workspace:*",
     "glyphpad": "workspace:*"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node build.mjs && python3 -m http.server 5173 --bind 127.0.0.1 --directory dist"
   }
 }

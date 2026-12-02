@@ -1,80 +1,20 @@
 import type { SelectionAccessor } from '../state/selection.js';
+import { cellColumnAt, posAtCellColumn } from '../layout/grid.js';
 import type { TextBuffer } from '../text/piece-tree.js';
 
 // Text helpers shared by the headless commands.
 //
-// Columns are cells with tab stops expanded; every other code point is one cell. East Asian wide
-// characters (two cells) need the layout width table, which arrives with M2's layout; until then
-// a wide character counts as one cell for goal columns.
-
-// Column walks read the piece tree chunk by chunk (forEachChunk), not per charCodeAt, which costs
-// a tree descent per character. Visitors are hoisted with module state (MEM-2).
-let walkCol = 0;
-let walkTab = 4;
-let walkTarget = 0;
-let walkFound = -1;
-let walkPrevHigh = false;
-
-function advance(c: number): number {
-  if (c === 9) return walkCol + walkTab - (walkCol % walkTab);
-  if (c >= 0xdc00 && c < 0xe000 && walkPrevHigh) return walkCol;
-  return isZeroWidth(c) ? walkCol : walkCol + 1;
-}
-
-const columnVisitor = (text: string, start: number, end: number): void => {
-  for (let i = start; i < end; i++) {
-    const c = text.charCodeAt(i);
-    walkCol = advance(c);
-    walkPrevHigh = c >= 0xd800 && c < 0xdc00;
-  }
-};
-
-let walkPos = 0;
-const positionVisitor = (text: string, start: number, end: number): void => {
-  for (let i = start; i < end && walkFound < 0; i++) {
-    const c = text.charCodeAt(i);
-    const next = advance(c);
-    if (next > walkTarget) walkFound = walkPos;
-    walkCol = next;
-    walkPrevHigh = c >= 0xd800 && c < 0xdc00;
-    walkPos++;
-  }
-};
+// Columns are grid cells (plan §5.2): tab stops expanded, East Asian wide characters and emoji
+// two cells, combining marks zero. They come from the layout width table (layout/grid).
 
 /** Cell column of `pos` on the line starting at `lineStart`. */
 export function columnAt(doc: TextBuffer, lineStart: number, pos: number, tabSize: number): number {
-  walkCol = 0;
-  walkTab = tabSize;
-  walkPrevHigh = false;
-  doc.forEachChunk(lineStart, pos, columnVisitor);
-  return walkCol;
+  return cellColumnAt(doc, lineStart, pos, tabSize);
 }
-
-const COLUMN_WINDOW_SLACK = 64;
 
 /** Position on `line` closest to cell column `col` without passing it (clamped to the line end). */
 export function posAtColumn(doc: TextBuffer, line: number, col: number, tabSize: number): number {
-  const start = doc.lineStart(line);
-  const end = doc.lineEnd(line);
-  walkCol = 0;
-  walkTab = tabSize;
-  walkTarget = col;
-  walkFound = -1;
-  walkPrevHigh = false;
-  walkPos = start;
-  // Every non-zero-width character advances at least one cell, so the answer is usually within
-  // col + slack code units; walk windows instead of the whole (possibly minified) line.
-  for (let from = start; from < end; ) {
-    const to = Math.min(end, from + col + COLUMN_WINDOW_SLACK);
-    doc.forEachChunk(from, to, positionVisitor);
-    if (walkFound >= 0) break;
-    from = to;
-  }
-  return walkFound >= 0 ? walkFound : end;
-}
-
-function isZeroWidth(c: number): boolean {
-  return (c >= 0x300 && c < 0x370) || c === 0x200d || (c >= 0xfe00 && c < 0xfe10);
+  return posAtCellColumn(doc, line, col, tabSize);
 }
 
 let segmenter: Intl.Segmenter | null = null;

@@ -125,6 +125,13 @@ describe('cursor motion', () => {
     fx(cursorLineUp, '|ab', null);
   });
 
+  it('vertical motion counts wide characters as two cells', () => {
+    fx(cursorLineDown, 'ab|cd\n中文字', 'abcd\n中|文字');
+    fx(cursorLineDown, 'abc|d\n中文字', 'abcd\n中|文字'); // column 3 is inside 文: its start
+    fx(cursorLineUp, 'abcd\n中文|字', 'abcd|\n中文字');
+    fx(cursorLineDown, 'ab|\ne\u0301x', 'ab\ne\u0301x|');
+  });
+
   it('smart home toggles between indentation and line start; end and doc edges', () => {
     fx(cursorLineStart, '  ab|c', '  |abc');
     fx(cursorLineStart, '  |abc', '|  abc');

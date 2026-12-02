@@ -4,9 +4,10 @@
 //   - its leading block comment (or that of its declaration / method / property / export) contains `@hot`, or
 //   - the rule runs with `{ wholeFile: true }` (hot directories) and the function is not a constructor and
 //     not tagged `@cold`.
-// Functions nested in a hot function are hot too. Module top level and class field initializers are cold.
+// Functions nested in a hot function are hot too; functions nested in a `@cold` function are cold
+// unless tagged `@hot`. Module top level and class field initializers are cold.
 //
-// Code is exempt when it sits inside `if (__DEV__) { ... }`, inside a `throw` argument (error paths are not
+// Code is exempt when it sits inside `if (__DEV__) { ... }` or `if (__BENCH__) { ... }`, inside a `throw` argument (error paths are not
 // hot), or on a line carrying (or directly below) an allow-list comment `// mem-allow: <reason>`.
 
 const FUNCTION_TYPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression']);
@@ -75,13 +76,16 @@ export function createHotTracker(context) {
   }
 
   function enter(node) {
-    const parentHot = stack.length > 0 && stack[stack.length - 1].hot;
+    const parent = stack.length > 0 ? stack[stack.length - 1] : null;
     const comments = taggedComments(sourceCode, node);
     let hot;
-    if (hasTag(comments, 'cold')) hot = false;
-    else if (parentHot || hasTag(comments, 'hot')) hot = true;
+    let cold = false;
+    if (hasTag(comments, 'cold')) cold = true;
+    else if (hasTag(comments, 'hot') || (parent && parent.hot)) hot = true;
+    else if (parent && parent.cold) cold = true;
     else hot = wholeFile && !isConstructor(node);
-    stack.push({ hot, node });
+    if (cold) hot = false;
+    stack.push({ hot, cold: cold || (!hot && parent !== null && parent.cold), node });
   }
 
   function exit() {
@@ -127,7 +131,7 @@ export function createHotTracker(context) {
 
 function isDevTest(test) {
   if (!test) return false;
-  if (test.type === 'Identifier' && test.name === '__DEV__') return true;
+  if (test.type === 'Identifier' && (test.name === '__DEV__' || test.name === '__BENCH__')) return true;
   if (test.type === 'LogicalExpression' && test.operator === '&&') return isDevTest(test.left);
   return false;
 }

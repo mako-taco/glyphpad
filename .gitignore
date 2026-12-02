@@ -5,3 +5,5 @@ coverage/
 .DS_Store
 spikes/**/out/
 .tsbuild/
+tests/browser/out/
+apps/demo/dist/

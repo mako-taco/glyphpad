@@ -67,3 +67,32 @@ export { columnAt, posAtColumn } from './commands/text.js';
 export { Interner, ScopeTable, StyleTable, parseColor, STYLE_BOLD, STYLE_ITALIC, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE, type StyleSpec } from './soa/intern.js';
 export { BLOCK_SIZE, ChunkedLineTable, LineColumn, type ColumnCtor, type LineTableOptions } from './soa/line-table.js';
 export { BLOCK_CHUNKS, CHUNK_RANGES, RangeBlock, RangeChunk, RangeCursor, RangeSet, RangeSetBuilder } from './soa/range-set.js';
+
+// Grid layout (plan §5)
+export { CELL_EXTEND, CELL_INVISIBLE, CELL_NARROW, CELL_REGIONAL, CELL_WIDE, cellClass } from './layout/width.js';
+export { UNICODE_VERSION } from './layout/width-data.js';
+export { cellColumnAt, INFO_CELLS, INFO_COLOR, INFO_INVISIBLE, INFO_MULTI, LineCells, lineColumns, NO_LIMIT, posAtCellColumn, scanEnd, scanLine } from './layout/grid.js';
+export { LONG_LINE, LongLineCache, LongLineIndex } from './layout/long-lines.js';
+export { ROW_DIRTY, ROW_LONG, ROW_TEXEL_DIRTY, RowTable } from './layout/row-table.js';
+
+// Frame loop (plan §3.1)
+export { DIRTY_ALL, DIRTY_SCROLLBARS, DIRTY_SIZE, DIRTY_VIEWPORT, DirtySet, DoubleDirtySet } from './frame/dirty.js';
+export { FrameScheduler, IDLE_SLICE_MS, type FrameBudgetGroup, type FrameClient, type FrameHost, type IdleTask } from './frame/scheduler.js';
+export * from './frame/stats.js';
+
+// Rendering (plan §6, §7)
+export { GlyphAtlas, type AtlasFont } from './render/atlas.js';
+export { GpuDevice, type GpuDeviceOptions } from './render/device.js';
+export { InstanceStreams, MAX_CLASS, MERGE_GAP, MIN_CLASS, STREAM_CELL, STREAM_COUNT, STREAM_FG, STREAM_GLYPH } from './render/instances.js';
+export { Surface } from './render/surface.js';
+
+// View (plan §9.5, §9.6)
+export { EditorView, type EditorViewConfig, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { DEFAULT_FAMILY, measureFont, type FontOptions, type GridMetrics } from './view/metrics.js';
+export { DOM_DELTA_LINE, DOM_DELTA_PAGE, DOM_DELTA_PIXEL, easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './view/scroll.js';
+export { darkTheme, lightTheme, type Theme } from './view/theme.js';
+
+// Benchmark hooks (benchmark plan §4.6): null outside __BENCH__ builds
+export { bench, type BenchHooks } from './bench.js';
+export type { TestClock } from './frame/test-clock.js';
+export type { GLSpy } from './render/gl-spy.js';
