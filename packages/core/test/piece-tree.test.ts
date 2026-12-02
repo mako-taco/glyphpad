@@ -126,3 +126,59 @@ describe('TextBuffer (piece tree)', () => {
     );
   });
 });
+
+describe('TextBuffer.replaceRanges', () => {
+  it('matches string splicing for many ranges (bulk path)', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ unit: fc.constantFrom('a', 'b', '\n', '\r\n', 'é'), minLength: 0, maxLength: 400 }),
+        fc.array(fc.tuple(fc.nat(6), fc.nat(3), fc.string({ unit: fc.constantFrom('x', '\n', 'yz'), maxLength: 4 })), {
+          minLength: 32,
+          maxLength: 120,
+        }),
+        fc.boolean(),
+        (base, parts, edited) => {
+          let doc = TextBuffer.of(base);
+          // Fragment the tree first so the bulk path slices real pieces.
+          if (edited && doc.length > 4) doc = doc.replace(1, 2, 'Q').replace(doc.length - 2, doc.length - 1, 'R\nS');
+          const text = doc.toString();
+          const ranges: number[] = [];
+          const texts: string[] = [];
+          let pos = 0;
+          for (const [gap, del, ins] of parts) {
+            const from = Math.min(pos + gap, text.length);
+            const to = Math.min(from + del, text.length);
+            ranges.push(from, to);
+            texts.push(ins);
+            pos = to;
+          }
+          let expected = text;
+          for (let i = texts.length - 1; i >= 0; i--) {
+            expected = expected.slice(0, ranges[i * 2]) + texts[i] + expected.slice(ranges[i * 2 + 1]);
+          }
+          const next = doc.replaceRanges(ranges, texts);
+          expect(next.toString()).toBe(expected);
+          next.checkInvariants();
+          expect(doc.toString()).toBe(text);
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it('applies 10k single-character inserts in one pass', () => {
+    const n = 10_000;
+    const doc = TextBuffer.of('abcdefghi\n'.repeat(n));
+    const ranges = new Float64Array(n * 2);
+    const texts: string[] = [];
+    for (let i = 0; i < n; i++) {
+      ranges[i * 2] = ranges[i * 2 + 1] = i * 10 + 3;
+      texts.push('x');
+    }
+    const next = doc.replaceRanges(ranges, texts);
+    expect(next.length).toBe(doc.length + n);
+    expect(next.lineCount).toBe(n + 1);
+    expect(next.sliceString(0, 11)).toBe('abcxdefghi\n');
+    next.checkInvariants();
+  });
+});

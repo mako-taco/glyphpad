@@ -3,9 +3,25 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": ".tsbuild",
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "paths": {
+      "glyphpad": [
+        "../packages/core/src/index.ts"
+      ]
+    }
   },
-  "include": ["**/*.ts"],
-  "exclude": ["**/out/**", ".tsbuild"],
-  "references": [{ "path": "../packages/core" }]
+  "include": [
+    "**/*.ts"
+  ],
+  "exclude": [
+    "**/out/**",
+    ".tsbuild"
+  ],
+  "references": [
+    {
+      "path": "../packages/core"
+    }
+  ]
 }

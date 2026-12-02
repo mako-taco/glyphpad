@@ -15,6 +15,9 @@ export interface ChangeSpec {
 /** Hoisted callback for iterChanges (MEM-2). */
 export type ChangeVisitor = (fromA: number, toA: number, fromB: number, toB: number, inserted: string) => void;
 
+/** Above this many sections, mapPos uses the binary-searched change index. */
+const LINEAR_MAP_SECTIONS = 16;
+
 const KEEP = 0;
 const DEL = 1;
 const INS = 2;
@@ -121,6 +124,7 @@ export class ChangeSet {
    */
   mapPos(pos: number, assoc = -1): number {
     const s = this.sections;
+    if (s.length > LINEAR_MAP_SECTIONS) return this._mapPosIndexed(pos, assoc);
     let posA = 0;
     let posB = 0;
     for (let i = 0; i < s.length; i += 2) {
@@ -142,21 +146,95 @@ export class ChangeSet {
     return posB + (pos - posA);
   }
 
+  /**
+   * @internal Flat change index, built once per change set: [fromA, toA, fromB, toB] per change.
+   * Lets mapPos binary-search instead of scanning, so mapping n positions through k changes is
+   * O(n log k) rather than O(n k).
+   */
+  _changeIndex(): Float64Array {
+    if (this._index) return this._index;
+    const s = this.sections;
+    const idx = new Float64Array(this.changeCount * 4);
+    let posA = 0;
+    let posB = 0;
+    let w = 0;
+    for (let i = 0; i < s.length; i += 2) {
+      const len = s[i]!;
+      const ins = s[i + 1]!;
+      if (ins >= 0) {
+        idx[w++] = posA;
+        idx[w++] = posA + len;
+        idx[w++] = posB;
+        idx[w++] = posB + ins;
+        posB += ins;
+      } else {
+        posB += len;
+      }
+      posA += len;
+    }
+    this._index = idx;
+    return idx;
+  }
+
+  private _index: Float64Array | null = null;
+  private _changeSections: Int32Array | null = null;
+
+  /** Inserted text of change c (in change order). */
+  private _insertedAt(c: number): string {
+    if (!this._changeSections) {
+      const cs = new Int32Array(this.changeCount);
+      const s = this.sections;
+      let w = 0;
+      for (let i = 1; i < s.length; i += 2) if (s[i]! >= 0) cs[w++] = i >> 1;
+      this._changeSections = cs;
+    }
+    return this.inserted[this._changeSections[c]!]!;
+  }
+
+  /** @hot Same semantics as the linear scan in mapPos. */
+  private _mapPosIndexed(pos: number, assoc: number): number {
+    const idx = this._changeIndex();
+    const k = idx.length >> 2;
+    // First change whose toA >= pos.
+    let lo = 0;
+    let hi = k;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (idx[mid * 4 + 1]! < pos) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === k) {
+      if (pos > this.length) throw new RangeError(`position ${pos} is past the end of the change set`);
+      return k === 0 ? pos : pos + idx[(k - 1) * 4 + 3]! - idx[(k - 1) * 4 + 1]!;
+    }
+    const o = lo * 4;
+    const fromA = idx[o]!;
+    const toA = idx[o + 1]!;
+    if (pos < fromA) return pos + idx[o + 2]! - fromA;
+    if (toA > pos || (toA === pos && assoc < 0 && toA === fromA)) {
+      return pos === fromA || assoc < 0 ? idx[o + 2]! : idx[o + 3]!;
+    }
+    // pos === toA of a non-empty replacement: just after it (the next change starts later).
+    return pos + idx[o + 3]! - toA;
+  }
+
   /** Applies the changes to `doc`, which must have length `this.length`. */
   apply(doc: TextBuffer): TextBuffer {
     if (doc.length !== this.length) {
       throw new RangeError(`change set of length ${this.length} applied to a document of length ${doc.length}`);
     }
-    // Back to front, so earlier positions stay valid in old-document coordinates.
-    const s = this.sections;
-    let posA = this.length;
-    for (let i = s.length - 2; i >= 0; i -= 2) {
-      const len = s[i]!;
-      const ins = s[i + 1]!;
-      posA -= len;
-      if (ins >= 0) doc = doc.replace(posA, posA + len, this.inserted[i >> 1]!);
+    const idx = this._changeIndex();
+    const k = idx.length >> 2;
+    if (k === 0) return doc;
+    if (k === 1) return doc.replace(idx[0]!, idx[1]!, this._insertedAt(0));
+    const ranges = new Float64Array(k * 2);
+    const texts: string[] = [];
+    for (let c = 0; c < k; c++) {
+      ranges[c * 2] = idx[c * 4]!;
+      ranges[c * 2 + 1] = idx[c * 4 + 1]!;
+      texts.push(this._insertedAt(c));
     }
-    return doc;
+    return doc.replaceRanges(ranges, texts);
   }
 
   /** The change set that undoes this one. `doc` is the document before the change. */

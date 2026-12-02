@@ -49,6 +49,8 @@ class PieceNode {
   readonly size: number;
   /** Total line feeds in this subtree. */
   readonly lfs: number;
+  /** Pieces in this subtree. */
+  readonly count: number;
 
   constructor(
     readonly chunk: number,
@@ -66,6 +68,7 @@ class PieceNode {
     this.height = (hl > hr ? hl : hr) + 1;
     this.size = (left ? left.size : 0) + length + (right ? right.size : 0);
     this.lfs = (left ? left.lfs : 0) + lf + (right ? right.lfs : 0);
+    this.count = (left ? left.count : 0) + 1 + (right ? right.count : 0);
   }
 }
 
@@ -228,7 +231,7 @@ export class TextBuffer {
 
   /** Number of pieces (tree nodes). */
   get pieceCount(): number {
-    return countNodes(this._root);
+    return this._root ? this._root.count : 0;
   }
 
   /** @hot 0-based line containing `offset` (O(log n)). */
@@ -354,6 +357,20 @@ export class TextBuffer {
     if (from === to && insert.length === 0) return this;
     const store = this._store;
 
+    // Typing fast path: inserting where the add chunk's tail piece ends grows that one leaf with a
+    // single root-to-leaf path copy (tree shape unchanged, no split or join).
+    if (from === to && from > 0) {
+      const last = pieceEndingAt(this._root, from);
+      const c = store.addChunk;
+      if (last && last.chunk === c && last.start + last.length === store.chunks[c]!.length) {
+        const start = store.tryAppend(insert);
+        if (start >= 0) {
+          const added = store.newlines[c]!.length - (last.nlStart + last.lf);
+          return new TextBuffer(store, growEndingAt(this._root!, from, insert.length, added), this.eol);
+        }
+      }
+    }
+
     split(store, this._root, to);
     let left = splitL;
     const right = splitR;
@@ -388,6 +405,68 @@ export class TextBuffer {
     return new TextBuffer(store, concat(concat(left, mid), right), this.eol);
   }
 
+  /**
+   * Replaces many ranges at once. `ranges` holds [from, to] pairs in ascending, non-overlapping
+   * order (old-document coordinates); `texts[i]` replaces range i. Equivalent to applying the
+   * replacements back to front, but rebuilds the tree in one O(pieces + changes) pass when that is
+   * cheaper than one O(log n) path copy per change (large multi-cursor edits).
+   */
+  replaceRanges(ranges: ArrayLike<number>, texts: readonly string[]): TextBuffer {
+    const k = texts.length;
+    const pieces = this.pieceCount;
+    // Per-change cost is ~3 path copies of `height` nodes; the bulk pass touches every piece once.
+    if (k < 32 || k * 3 * height(this._root) < pieces) {
+      if (k === 0) return this;
+      let doc = this.replace(ranges[k * 2 - 2]!, ranges[k * 2 - 1]!, texts[k - 1]!);
+      for (let i = k - 2; i >= 0; i--) doc = doc.replace(ranges[i * 2]!, ranges[i * 2 + 1]!, texts[i]!);
+      return doc;
+    }
+    const store = this._store;
+    const src: PieceNode[] = [];
+    flatten(this._root, src);
+    const out: PieceNode[] = [];
+    let pi = 0;
+    let pStart = 0;
+    let pos = 0;
+    // Copies document text [pos, end) from the source pieces into `out`.
+    const copyTo = (end: number) => {
+      while (pos < end) {
+        const p = src[pi]!;
+        const pEnd = pStart + p.length;
+        const a = pos - pStart;
+        const b = (end < pEnd ? end : pEnd) - pStart;
+        out.push(a === 0 && b === p.length ? p : slicePiece(store, p, a, b));
+        pos = pStart + b;
+        if (pos === pEnd) {
+          pi++;
+          pStart = pEnd;
+        }
+      }
+    };
+    const skipTo = (end: number) => {
+      while (pi < src.length && pStart + src[pi]!.length <= end) {
+        pStart += src[pi]!.length;
+        pi++;
+      }
+      pos = end;
+    };
+    for (let i = 0; i < k; i++) {
+      const from = ranges[i * 2]!;
+      const to = ranges[i * 2 + 1]!;
+      if (from < pos || to < from || to > this.length) throw new RangeError(`range ${from}-${to} out of order or range`);
+      copyTo(from);
+      skipTo(to);
+      const insert = normalizeEol(texts[i]!);
+      for (let at = 0; at < insert.length; ) {
+        const piece = appendPiece(store, insert, at);
+        at += piece.length;
+        out.push(piece);
+      }
+    }
+    copyTo(this.length);
+    return new TextBuffer(store, buildBalanced(out, 0, out.length), this.eol);
+  }
+
   /** The whole text with '\n' line endings. */
   toString(): string {
     return this.sliceString(0, this.length);
@@ -418,6 +497,49 @@ function appendPiece(store: ChunkStore, insert: string, at: number): PieceNode {
   const nlBefore = store.newlines[c]!.length;
   const start = store.tryAppend(part);
   return leaf(c, start, part.length, nlBefore, store.newlines[c]!.length - nlBefore);
+}
+
+/** The piece whose end is exactly at document offset `pos`, or null. Allocates nothing. */
+function pieceEndingAt(n: Tree, pos: number): PieceNode | null {
+  while (n) {
+    const ls = sizeOf(n.left);
+    if (pos <= ls) {
+      n = n.left;
+    } else if (pos === ls + n.length) {
+      return n;
+    } else if (pos < ls + n.length) {
+      return null;
+    } else {
+      pos -= ls + n.length;
+      n = n.right;
+    }
+  }
+  return null;
+}
+
+/** Path copy that lengthens the piece ending at `pos` by `len` characters and `lf` line feeds. */
+function growEndingAt(n: PieceNode, pos: number, len: number, lf: number): PieceNode {
+  const ls = sizeOf(n.left);
+  if (pos <= ls) return mk(n, growEndingAt(n.left!, pos, len, lf), n.right);
+  if (pos === ls + n.length) return new PieceNode(n.chunk, n.start, n.length + len, n.nlStart, n.lf + lf, n.left, n.right);
+  return mk(n, n.left, growEndingAt(n.right!, pos - ls - n.length, len, lf));
+}
+
+function flatten(n: Tree, out: PieceNode[]): void {
+  while (n) {
+    flatten(n.left, out);
+    out.push(n);
+    n = n.right;
+  }
+}
+
+/** The part [a, b) of piece p, as a leaf. */
+function slicePiece(store: ChunkStore, p: PieceNode, a: number, b: number): PieceNode {
+  const nl = store.newlines[p.chunk]!.data;
+  const end = p.nlStart + p.lf;
+  const s = a === 0 ? p.nlStart : lowerBound(nl, p.start + a, p.nlStart, end);
+  const e = b === p.length ? end : lowerBound(nl, p.start + b, s, end);
+  return leaf(p.chunk, p.start + a, b - a, s, e - s);
 }
 
 function visitRange(store: ChunkStore, n: Tree, base: number, from: number, to: number, visit: ChunkVisitor): void {
@@ -452,10 +574,6 @@ function collect(store: ChunkStore, n: Tree, base: number, from: number, to: num
     base = pe;
     n = n.right;
   }
-}
-
-function countNodes(n: Tree): number {
-  return n ? 1 + countNodes(n.left) + countNodes(n.right) : 0;
 }
 
 function checkNode(store: ChunkStore, n: Tree): void {

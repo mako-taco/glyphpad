@@ -15,10 +15,10 @@
     "size": "size-limit",
     "check:prod-bundle": "node scripts/check-prod-bundle.mjs",
     "ci": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:prod-bundle && pnpm size",
-    "spike:d1": "tsx spikes/d1-text-buffer/bench.ts",
-    "spike:d16": "tsx spikes/d16-frame-loop/bench.ts",
-    "spike:soa": "tsx spikes/soa-containers/bench.ts",
-    "spike:browser": "tsx spikes/browser/run.ts"
+    "spike:d1": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d1-text-buffer/bench.ts",
+    "spike:d16": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d16-frame-loop/bench.ts",
+    "spike:soa": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/soa-containers/bench.ts",
+    "spike:browser": "pnpm build && tsx spikes/browser/run.ts"
   },
   "devDependencies": {
     "@size-limit/preset-small-lib": "^14.3.0",

@@ -55,6 +55,12 @@ importers:
 
   packages/keys: {}
 
+  spikes:
+    dependencies:
+      glyphpad:
+        specifier: workspace:*
+        version: link:../packages/core
+
   tools/lint-plugin-glyphpad-mem:
     dependencies:
       oxlint:

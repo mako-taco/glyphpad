@@ -37,6 +37,27 @@ const docAndChanges = textArb
     return fc.tuple(fc.constant(doc), fc.constant(a), changesArb(mid.length));
   });
 
+/** Reference: the plain linear scan mapPos used before the change index. */
+function linear(cs: ChangeSet, pos: number, assoc: number): number {
+  const s = cs.sections;
+  let posA = 0;
+  let posB = 0;
+  for (let i = 0; i < s.length; i += 2) {
+    const len = s[i]!;
+    const ins = s[i + 1]!;
+    const endA = posA + len;
+    if (ins < 0) {
+      if (endA > pos) return posB + (pos - posA);
+      posB += len;
+    } else {
+      if (endA > pos || (endA === pos && assoc < 0 && len === 0)) return pos === posA || assoc < 0 ? posB : posB + ins;
+      posB += ins;
+    }
+    posA = endA;
+  }
+  return posB + (pos - posA);
+}
+
 describe('ChangeSet', () => {
   it('builds canonical sections and applies', () => {
     const doc = TextBuffer.of('hello world');
@@ -85,6 +106,33 @@ describe('ChangeSet', () => {
     expect(() => cs.mapPos(7)).toThrow(RangeError);
     expect(cs.touchesRange(0, 1)).toBe(false);
     expect(cs.touchesRange(2)).toBe(true);
+  });
+
+  it('indexed mapPos (many changes) matches the linear scan', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(fc.nat(3), fc.nat(2), fc.nat(3)), { minLength: 9, maxLength: 60 }),
+        fc.nat(3),
+        (parts, tail) => {
+          // Alternate kept gaps (>= 1 so changes don't merge) and changes.
+          const specs: ChangeSpec[] = [];
+          let pos = 0;
+          for (const [gap, del, ins] of parts) {
+            pos += gap + 1;
+            specs.push({ from: pos, to: pos + del, insert: 'x'.repeat(ins) });
+            pos += del;
+          }
+          const len = pos + tail;
+          const cs = ChangeSet.of(specs, len);
+          for (let p = 0; p <= len; p++) {
+            expect(cs.mapPos(p, -1)).toBe(linear(cs, p, -1));
+            expect(cs.mapPos(p, 1)).toBe(linear(cs, p, 1));
+          }
+          expect(() => cs.mapPos(len + 1)).toThrow(RangeError);
+        },
+      ),
+      { numRuns: 300 },
+    );
   });
 
   it('builder matches ChangeSet.of', () => {

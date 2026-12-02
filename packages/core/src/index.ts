@@ -42,4 +42,4 @@ export {
 // Struct-of-arrays containers
 export { Interner, ScopeTable, StyleTable, parseColor, STYLE_BOLD, STYLE_ITALIC, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE, type StyleSpec } from './soa/intern.js';
 export { BLOCK_SIZE, ChunkedLineTable, LineColumn, type ColumnCtor, type LineTableOptions } from './soa/line-table.js';
-export { CHUNK_RANGES, RangeChunk, RangeCursor, RangeSet, RangeSetBuilder } from './soa/range-set.js';
+export { BLOCK_CHUNKS, CHUNK_RANGES, RangeBlock, RangeChunk, RangeCursor, RangeSet, RangeSetBuilder } from './soa/range-set.js';
