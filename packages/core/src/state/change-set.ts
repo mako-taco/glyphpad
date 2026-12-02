@@ -22,6 +22,11 @@ const KEEP = 0;
 const DEL = 1;
 const INS = 2;
 
+/** @cold */
+function pastEnd(pos: number, end: number): never {
+  throw new RangeError(`position ${pos} is past the end of the change set (${end})`);
+}
+
 export class ChangeSet {
   /** @internal */
   readonly sections: readonly number[];
@@ -142,7 +147,7 @@ export class ChangeSet {
       }
       posA = endA;
     }
-    if (pos > posA) throw new RangeError(`position ${pos} is past the end of the change set (${posA})`);
+    if (pos > posA) return pastEnd(pos, posA);
     return posB + (pos - posA);
   }
 
@@ -204,7 +209,7 @@ export class ChangeSet {
       else hi = mid;
     }
     if (lo === k) {
-      if (pos > this.length) throw new RangeError(`position ${pos} is past the end of the change set`);
+      if (pos > this.length) return pastEnd(pos, this.length);
       return k === 0 ? pos : pos + idx[(k - 1) * 4 + 3]! - idx[(k - 1) * 4 + 1]!;
     }
     const o = lo * 4;

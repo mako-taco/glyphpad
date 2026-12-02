@@ -191,6 +191,16 @@ export interface Line {
 /** Callback for forEachChunk: read `text.charCodeAt(i)` for i in [start, end). Hoist it (MEM-2). */
 export type ChunkVisitor = (text: string, start: number, end: number) => void;
 
+/** @cold */
+function offsetOutOfRange(offset: number): never {
+  throw new RangeError(`offset ${offset} out of range`);
+}
+
+/** @cold */
+function lineOutOfRange(n: number): never {
+  throw new RangeError(`line ${n} out of range`);
+}
+
 export class TextBuffer {
   /** Line ending style of the original text, used by `serialize()`. */
   readonly eol: LineEnding;
@@ -236,7 +246,7 @@ export class TextBuffer {
 
   /** @hot 0-based line containing `offset` (O(log n)). */
   lineNumberAt(offset: number): number {
-    if (offset < 0 || offset > this.length) throw new RangeError(`offset ${offset} out of range`);
+    if (offset < 0 || offset > this.length) return offsetOutOfRange(offset);
     let node = this._root;
     let acc = 0;
     while (node) {
@@ -262,7 +272,7 @@ export class TextBuffer {
   lineStart(n: number): number {
     if (n <= 0) {
       if (n === 0) return 0;
-      throw new RangeError(`line ${n} out of range`);
+      lineOutOfRange(n);
     }
     let k = n - 1;
     let node = this._root;
@@ -283,7 +293,7 @@ export class TextBuffer {
       acc += node.length;
       node = node.right;
     }
-    throw new RangeError(`line ${n} out of range`);
+    return lineOutOfRange(n);
   }
 
   /** @hot Offset just past the last character of line `n`, before its '\n'. */

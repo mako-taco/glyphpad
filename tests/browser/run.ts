@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 writeFileSync(join(outDir, 'index.html'), '<!doctype html><html><body style="margin:0"></body></html>');
 
 const browser: Browser = await chromium.launch({
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--font-render-hinting=none', ...(process.env.JSFLAGS ? [`--js-flags=${process.env.JSFLAGS}`] : [])],
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--font-render-hinting=none', `--js-flags=--allow-natives-syntax ${process.env.JSFLAGS ?? ''}`],
 });
 
 interface Ctx {
@@ -184,6 +184,12 @@ const tests: Record<string, () => Promise<void>> = {
     const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
     // Warm up: the same pattern, so slabs, atlas pages and optimized code exist before measuring.
     await t(ctx, 'scrollLoop', v, 1500, 37);
+    // Then everything the frame reaches is compiled with TurboFan, and the same pattern runs again:
+    // V8 otherwise reaches its top tier for once-per-frame functions after thousands of frames,
+    // at a different point in every run.
+    const optimized = await t(ctx, 'optimizeAll', v);
+    await t(ctx, 'scrollLoop', v, 300, 37);
+    console.log(`    ${optimized} functions compiled with TurboFan before measuring`);
     await cdp.send('HeapProfiler.enable');
     const bundle = '/packages/core/dist/index.bench.js';
     const src = readFileSync(join(root, bundle), 'utf8').split('\n');

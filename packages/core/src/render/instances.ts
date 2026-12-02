@@ -24,6 +24,11 @@ function classIndex(n: number): number {
   return c;
 }
 
+/** @cold */
+function tooManyInstances(n: number): never {
+  throw new RangeError(`row of ${n} instances exceeds ${MAX_CLASS}`);
+}
+
 export class InstanceStreams {
   capacity: number;
   /** Bump pointer: instances in [0, top) have been handed out; draws cover [0, top). */
@@ -59,7 +64,7 @@ export class InstanceStreams {
 
   /** @hot Allocates room for `n` instances (rounded up to its size class); returns the start. */
   alloc(n: number): number {
-    if (n > MAX_CLASS) throw new RangeError(`row of ${n} instances exceeds ${MAX_CLASS}`);
+    if (n > MAX_CLASS) return tooManyInstances(n);
     const c = classIndex(n);
     if (this._freeCount[c]! > 0) return this._free[c]![--this._freeCount[c]!]!;
     const size = MIN_CLASS << c;

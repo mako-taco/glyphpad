@@ -16,8 +16,8 @@ tester.run('no-hot-alloc', noHotAlloc, {
     'function f(xs) { return xs.map((x) => ({ x })); }',
     // Hot but allocation-free.
     '/** @hot */ function f(a, n) { let s = 0; for (let i = 0; i < n; i++) s += a[i]; return s; }',
-    // Dev-only and error paths are exempt.
-    '/** @hot */ function f(i, n) { if (__DEV__) { check({ i, n }); } if (i >= n) throw new RangeError(`bad ${i}`); return i; }',
+    // Dev-only paths are exempt, and errors are built in @cold helpers.
+    '/** @hot */ function f(i, n) { if (__DEV__) { check({ i, n }); if (i >= n) throw new RangeError(`bad ${i}`); } if (i >= n) return bad(i); return i; }',
     // Allow-list comment with a reason.
     '/** @hot */ function f(n) {\n  // mem-allow: geometric growth, amortized\n  return new Uint32Array(n);\n}',
     // Whole-file mode skips constructors, @cold functions and module scope.
@@ -28,6 +28,8 @@ tester.run('no-hot-alloc', noHotAlloc, {
     '/** @hot */ function f() { return `abc`; }',
   ],
   invalid: [
+    // A throw in hot code.
+    { code: '/** @hot */ function f(i, n) { if (i >= n) throw new RangeError(`bad ${i}`); return i; }', errors: [{ messageId: 'hotThrow' }] },
     { code: '/** @hot */ function f() { return { a: 1 }; }', errors: [alloc] },
     { code: '/** @hot */ function f() { return [1]; }', errors: [alloc] },
     { code: '/** @hot */ function f(xs) { return xs.map(g); }', errors: [alloc] },

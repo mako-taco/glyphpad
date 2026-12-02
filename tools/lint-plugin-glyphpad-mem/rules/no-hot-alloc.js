@@ -1,7 +1,9 @@
 import { createHotTracker, mergeListeners } from '../lib/hot-scope.js';
 
 // MEM-2: hot paths contain no object or array literals, closures, spread or rest, bind, template or
-// concatenated strings, iterators, `new`, or allocating array/string methods.
+// concatenated strings, iterators, `new`, or allocating array/string methods. They don't throw
+// either: an error is built by a @cold function, because optimized code that inlines a function
+// with a `throw new Error(`…`)` was measured allocating on every call, though nothing was thrown.
 
 const ALLOCATING_METHODS = new Set([
   'bind',
@@ -57,6 +59,7 @@ export default {
     ],
     messages: {
       alloc: 'MEM-2: {{what}} allocates in hot code. Hoist it, use a reused instance, or justify with `// mem-allow: <reason>`.',
+      hotThrow: 'MEM-2: `throw` in hot code. Call a @cold function that builds and throws the error (`return outOfRange(n)`).',
     },
   },
   create(context) {
@@ -78,6 +81,9 @@ export default {
       ForInStatement: check('`for…in`'),
       YieldExpression: check('A generator'),
       TaggedTemplateExpression: check('A tagged template'),
+      ThrowStatement(node) {
+        if (tracker.isHot(node)) context.report({ node, messageId: 'hotThrow' });
+      },
       TemplateLiteral(node) {
         if (node.parent.type === 'TaggedTemplateExpression') return;
         if (node.expressions.length > 0 && tracker.isHot(node)) report(node, 'A template string');

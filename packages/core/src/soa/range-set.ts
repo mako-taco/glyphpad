@@ -366,6 +366,11 @@ export class RangeCursor {
  * Writes ranges straight into struct-of-arrays chunks (plan §3.3). Ranges must be added in
  * ascending `from` order. Reusable: finish() resets it.
  */
+/** @cold */
+function unorderedRange(from: number, to: number): never {
+  throw new RangeError(`ranges must be added in ascending order with to >= from (${from}-${to})`);
+}
+
 export class RangeSetBuilder {
   private _from = new Float64Array(CHUNK_RANGES);
   private _to = new Float64Array(CHUNK_RANGES);
@@ -376,9 +381,7 @@ export class RangeSetBuilder {
 
   /** @hot */
   add(from: number, to: number, valueId: number): this {
-    if (from < this._last || to < from) {
-      throw new RangeError(`ranges must be added in ascending order with to >= from (${from}-${to})`);
-    }
+    if (from < this._last || to < from) unorderedRange(from, to);
     this._last = from;
     this._from[this._n] = from;
     this._to[this._n] = to;

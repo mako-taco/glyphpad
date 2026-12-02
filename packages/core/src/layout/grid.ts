@@ -101,8 +101,7 @@ export const scanEnd = {
   lastOff: 0,
 };
 
-// Scanner state, in one object rather than module bindings: optimized code that inlines the
-// scanner keeps the fields' small-integer representation (MEM-2).
+// Scanner state, shared by every scan (MEM-2: nothing is allocated per call).
 const S = {
   out: null as LineCells | null,
   tabSize: 4,

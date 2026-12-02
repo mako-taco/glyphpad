@@ -1,6 +1,8 @@
 // Page side of the M2 browser tests: builds editors on the benchmark bundle in lockstep mode (test
 // clock, injected input, GL spy; benchmark plan §4.6) and answers the runner's queries.
-import { EditorView, GpuDevice, bench } from '../../packages/core/dist/index.bench.js';
+import * as core from '../../packages/core/dist/index.bench.js';
+
+const { EditorView, GpuDevice, bench } = core;
 
 const FAMILY = 'JetBrains Mono Test';
 const clock = bench.useTestClock(document);
@@ -61,6 +63,8 @@ function genLines(n, width = 60) {
   for (let i = 0; i < n; i++) out.push(`${String(i).padStart(7, '0')} ${body}`);
   return out.join('\n');
 }
+
+const isNative = (f) => Function.prototype.toString.call(f).includes('[native code]');
 
 const api = {
   bench: bench !== null,
@@ -137,6 +141,44 @@ const api = {
       clock.step();
     }
     return v.scrollTop;
+  },
+  /**
+   * Compiles every library function reachable from view `i` (and the bundle's exports) with
+   * TurboFan on its next call, so allocation tests measure one tier instead of whichever tiers V8
+   * reached by then. Needs --js-flags=--allow-natives-syntax.
+   */
+  optimizeAll(i) {
+    const opt = new Function('f', '%PrepareFunctionForOptimization(f); %OptimizeFunctionOnNextCall(f);');
+    const protos = new Set();
+    const fns = new Set();
+    const seen = new Set();
+    const visit = (o, depth) => {
+      if (o === null || typeof o !== 'object' || seen.has(o) || depth > 4 || ArrayBuffer.isView(o)) return;
+      seen.add(o);
+      if (typeof o.constructor === 'function' && isNative(o.constructor)) return;
+      protos.add(Object.getPrototypeOf(o));
+      for (const k of Object.keys(o)) visit(o[k], depth + 1);
+    };
+    visit(views[i], 0);
+    for (const v of Object.values(core)) {
+      if (typeof v !== 'function') continue;
+      fns.add(v);
+      if (v.prototype) protos.add(v.prototype);
+    }
+    for (const p of protos) {
+      for (const k of Object.getOwnPropertyNames(p)) {
+        if (k === 'constructor') continue;
+        const d = Object.getOwnPropertyDescriptor(p, k);
+        for (const f of [d.value, d.get, d.set]) if (typeof f === 'function') fns.add(f);
+      }
+    }
+    let n = 0;
+    for (const f of fns) {
+      if (isNative(f) || f.prototype !== undefined) continue;
+      opt(f);
+      n++;
+    }
+    return n;
   },
   setClock(on) {
     bench.setClock(on);

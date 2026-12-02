@@ -860,10 +860,8 @@ export class EditorView implements FrameClient, IdleTask {
   private _layout(d: DirtySet): number {
     const s = this.surface;
     const rows = s.rows;
-    const st = s.streams;
     const m = this.metrics;
     const doc = this.state.doc;
-    const tab = this.state.tabSize;
     if ((d.flags & DIRTY_ALL) !== 0 || s.atlasGeneration !== s.atlas.generation) {
       rows.invalidateAll();
       s.atlasGeneration = s.atlas.generation;
@@ -876,15 +874,7 @@ export class EditorView implements FrameClient, IdleTask {
     const end = Math.min(lineCount, s.topLine + visible + this._overscan) | 0;
     rows.setWindow(first, Math.max(0, end - first));
     if (this._rowTo.length < rows.capacity) this._growRowTo(rows.capacity);
-    for (let i = 0; i < rows.releasedCount; i++) {
-      const r = rows.released[i]!;
-      if (rows.line[r]! >= 0 || rows.instStart[r]! < 0) continue;
-      st.free(rows.instStart[r]!, rows.instCap[r]!, rows.instCount[r]!);
-      rows.instStart[r] = -1;
-      rows.instCap[r] = 0;
-      rows.instCount[r] = 0;
-    }
-    rows.releasedCount = 0;
+    this._releaseSlots();
 
     const viewCols = (Math.ceil(s.textW / m.cellW) + 2) | 0;
     const cells = this._cells;
@@ -902,37 +892,73 @@ export class EditorView implements FrameClient, IdleTask {
       if (n === this._dirtySlots.length) this._growDirty();
       this._dirtySlots[n] = slot;
       this._dirtyStart[n] = cells.count;
-      const from = doc.lineStart(line);
-      const to = doc.lineEnd(line);
-      rows.from[slot] = from;
-      this._rowTo[slot] = to;
-      let colBase = 0;
-      if (to - from <= LONG_LINE) {
-        scanLine(doc, from, to, tab, 0, 0, 0, INF, INF, to, cells);
-        rows.colEnd[slot] = INF;
-        rows.cols[slot] = scanEnd.col;
-        rows.flags[slot] = flags & ~ROW_LONG;
-        this._noteWidth(line, scanEnd.col);
-      } else {
-        const wStart = Math.max(0, Math.floor((s.leftCol - H_BLOCK / 2) / H_BLOCK) * H_BLOCK) | 0;
-        const wEnd = wStart + viewCols + H_EXTRA;
-        const index = this._longLines.get(doc, from, to, tab);
-        index.resumeFor(wStart);
-        colBase = Math.max(0, wStart - 2) | 0;
-        scanLine(doc, from, to, tab, resume.off, resume.col, colBase, wEnd, INF, to, cells);
-        rows.colEnd[slot] = scanEnd.done ? INF : scanEnd.col;
-        rows.cols[slot] = index.done ? index.scannedCol : -1;
-        rows.flags[slot] = flags | ROW_LONG;
-        if (index.done) this._noteWidth(line, index.scannedCol);
-      }
-      if (rows.colBase[slot] !== colBase) rows.flags[slot] |= ROW_TEXEL_DIRTY;
-      rows.colBase[slot] = colBase;
+      this._layoutRow(line, slot, flags, viewCols);
       n++;
     }
     this._dirtyStart[n] = cells.count;
     this.stats.counters[C_DIRTY_ROWS] = n;
     this.stats.counters[C_ROWS_LAID_OUT] = n;
     return n;
+  }
+
+  /** @hot Returns the instance storage of slots that left the window to the streams. */
+  private _releaseSlots(): void {
+    const rows = this.surface.rows;
+    const st = this.surface.streams;
+    for (let i = 0; i < rows.releasedCount; i++) {
+      const r = rows.released[i]!;
+      if (rows.line[r]! >= 0 || rows.instStart[r]! < 0) continue;
+      st.free(rows.instStart[r]!, rows.instCap[r]!, rows.instCount[r]!);
+      rows.instStart[r] = -1;
+      rows.instCap[r] = 0;
+      rows.instCount[r] = 0;
+    }
+    rows.releasedCount = 0;
+  }
+
+  /** @hot Lays out one dirty row into the frame's cell scratch. */
+  private _layoutRow(line: number, slot: number, flags: number, viewCols: number): void {
+    const s = this.surface;
+    const rows = s.rows;
+    const doc = this.state.doc;
+    const tab = this.state.tabSize;
+    const cells = this._cells;
+    const from = doc.lineStart(line);
+    const to = doc.lineEnd(line);
+    rows.from[slot] = from;
+    this._rowTo[slot] = to;
+    let colBase = 0;
+    if (to - from <= LONG_LINE) {
+      scanLine(doc, from, to, tab, 0, 0, 0, INF, INF, to, cells);
+      const cols = scanEnd.col | 0;
+      rows.colEnd[slot] = INF;
+      rows.cols[slot] = cols;
+      rows.flags[slot] = flags & ~ROW_LONG;
+      this._noteWidth(line, cols);
+    } else {
+      colBase = this._layoutLongRow(line, slot, flags, viewCols, from, to);
+    }
+    if (rows.colBase[slot] !== colBase) rows.flags[slot] = rows.flags[slot]! | ROW_TEXEL_DIRTY;
+    rows.colBase[slot] = colBase;
+  }
+
+  /** @hot Lays out the horizontal window of a long line around the viewport. Returns its first column. */
+  private _layoutLongRow(line: number, slot: number, flags: number, viewCols: number, from: number, to: number): number {
+    const s = this.surface;
+    const rows = s.rows;
+    const doc = this.state.doc;
+    const tab = this.state.tabSize;
+    const wStart = Math.max(0, Math.floor((s.leftCol - H_BLOCK / 2) / H_BLOCK) * H_BLOCK) | 0;
+    const wEnd = wStart + viewCols + H_EXTRA;
+    const index = this._longLines.get(doc, from, to, tab);
+    index.resumeFor(wStart);
+    const colBase = Math.max(0, wStart - 2) | 0;
+    scanLine(doc, from, to, tab, resume.off, resume.col, colBase, wEnd, INF, to, this._cells);
+    rows.colEnd[slot] = scanEnd.done ? INF : scanEnd.col;
+    rows.cols[slot] = index.done ? index.scannedCol : -1;
+    rows.flags[slot] = flags | ROW_LONG;
+    if (index.done) this._noteWidth(line, index.scannedCol);
+    return colBase;
   }
 
   /** @hot Records a line's width in columns (laid-out rows give exact widths for free). */
