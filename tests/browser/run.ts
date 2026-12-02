@@ -343,9 +343,30 @@ const tests: Record<string, () => Promise<void>> = {
     const spinStalled = sf.filter((f) => f[0]! > 0 && f[1] === 0).length;
     soft(spinStalled === 0, `fast notched spin: ${spinStalled} frames with input did not scroll`);
     soft(Math.abs(sf[sf.length - 1]![2]!) < 0.01, `notched spin ended ${sf[sf.length - 1]![2]} CSS px from the input`);
-    check(failures.length === 0, failures.join('; '));
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
+
+    // A recorded Chrome-on-macOS trackpad session (M2 Max, 120 Hz): integer deltas, mostly ≥ 50 px,
+    // one coalesced event per frame, on a 4000×2410 canvas.
+    const big = await open(2, 2000, 1205);
+    const bv = await t(big, 'create', { gen: { lines: 100_000 }, width: 2000, height: 1205, smooth: true });
+    // Let the async font-load re-layout (one full viewport) happen before measuring.
+    await big.page.waitForTimeout(100);
+    await t(big, 'settle');
+    const recorded = JSON.parse(readFileSync(join(here, 'fixtures/trackpad-chrome-mac-120hz.json'), 'utf8')).events;
+    const rf: number[][] = await t(big, 'wheelStream', bv, recorded, { coalesce: false, frameMs: 1000 / 120 });
+    const rIn = rf.filter((f) => f[0]! > 0);
+    // Input the editor couldn't apply (at the top edge) leaves no lag and is not a stall.
+    const rStalled = rIn.filter((f) => f[1] === 0 && f[2] !== 0).length;
+    const rLag = Math.max(...rf.map((f) => Math.abs(f[2]!)));
+    const rRowsOver = rf.filter((f) => f[4]! > Math.ceil(Math.abs(f[1]!) / linePx) + 1).length;
+    console.log(`    recorded Chrome/macOS session, 120 Hz, 4000×2410: ${rIn.length} frames with input, ${rStalled} stalled, max lag ${rLag.toFixed(2)} CSS px, uploads ${Math.round(rf.reduce((a, f) => a + f[3]!, 0) / rf.length)} B/frame`);
+    soft(rStalled === 0, `recorded session: ${rStalled} of ${rIn.length} frames with wheel input did not scroll`);
+    soft(rLag < 0.01, `recorded session: scroll lagged the input by up to ${rLag.toFixed(1)} CSS px`);
+    soft(rRowsOver === 0, `recorded session: ${rRowsOver} frames laid out more rows than entered the viewport`);
+    check(failures.length === 0, failures.join('; '));
+    check(big.errors.length === 0, big.errors.join('\n'));
+    await big.context.close();
   },
 
   async longLine() {

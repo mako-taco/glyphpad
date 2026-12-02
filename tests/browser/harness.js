@@ -193,6 +193,7 @@ const api = {
     const end = (events.length ? events[events.length - 1][0] : 0) + tailMs;
     let e = 0;
     let sent = v.scrollTop;
+    const clamp = (y) => Math.max(0, Math.min(v.maxScrollTop, y));
     for (let ft = frameMs; ft <= end + frameMs; ft += frameMs) {
       let n = 0;
       let sx = 0;
@@ -203,15 +204,18 @@ const api = {
         if (coalesce) {
           sx += dx;
           sy += dy;
-        } else if (bench.injectWheel(v, dx, dy, mode, false, t0 + t)) sent += mode === 1 ? dy * (v.metrics.lineH / v.metrics.dpr) : dy;
+        } else if (bench.injectWheel(v, dx, dy, mode, false, t0 + t)) sent = clamp(sent + (mode === 1 ? dy * (v.metrics.lineH / v.metrics.dpr) : dy));
       }
-      if (coalesce && n > 0 && bench.injectWheel(v, sx, sy, mode, false, t0 + ft - 0.5)) sent += mode === 1 ? sy * (v.metrics.lineH / v.metrics.dpr) : sy;
+      if (coalesce && n > 0 && bench.injectWheel(v, sx, sy, mode, false, t0 + ft - 0.5)) sent = clamp(sent + (mode === 1 ? sy * (v.metrics.lineH / v.metrics.dpr) : sy));
       const before = v.scrollTop;
+      const framesBefore = v.stats.frames;
       clock.step(ft - (clock.time - t0));
+      // Counters keep the last frame's values when no frame ran.
+      const ran = v.stats.frames !== framesBefore;
       const c = v.stats.counters;
       let up = 0;
-      for (let k = 0; k < 7; k++) up += c[k];
-      out.push([n, v.scrollTop - before, Math.min(sent, v.maxScrollTop) - v.scrollTop, up, c[11]]);
+      if (ran) for (let k = 0; k < 7; k++) up += c[k];
+      out.push([n, v.scrollTop - before, sent - v.scrollTop, up, ran ? c[11] : 0]);
     }
     return out;
   },
