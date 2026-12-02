@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 // Core tests run twice: once with dev checks compiled in (__DEV__ = true) and once as production
@@ -23,6 +24,11 @@ export default defineConfig({
       {
         define: { __DEV__: 'true', __BENCH__: 'false' },
         test: { name: 'keys', include: ['packages/keys/test/**/*.test.ts'] },
+      },
+      {
+        define: { __DEV__: 'true', __BENCH__: 'true' },
+        resolve: { alias: { glyphpad: fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)) } },
+        test: { name: 'motion-blur', include: ['packages/motion-blur/test/**/*.test.ts'] },
       },
       {
         test: { name: 'lint-rules', include: ['tools/**/test/**/*.test.js'] },

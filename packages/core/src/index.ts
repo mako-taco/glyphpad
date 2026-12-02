@@ -86,8 +86,29 @@ export { GpuDevice, type GpuDeviceOptions } from './render/device.js';
 export { InstanceStreams, MAX_CLASS, MERGE_GAP, MIN_CLASS, STREAM_CELL, STREAM_COUNT, STREAM_FG, STREAM_GLYPH } from './render/instances.js';
 export { Surface } from './render/surface.js';
 
+// GPU extension point (plan §7.5)
+export type { FrameInfo } from './render/frame-info.js';
+export { FULLSCREEN_VS, PASS_BUDGET_MS, RELEASE_MS, type PassStat } from './render/graph.js';
+export {
+  fullscreenPass,
+  renderPass,
+  type FullscreenPassSpec,
+  type PassCaps,
+  type PassContext,
+  type PassFormat,
+  type PassIO,
+  type PassProgram,
+  type PassStage,
+  type PassTarget,
+  type PassTexture,
+  type PassUniforms,
+  type RenderPassSpec,
+  type TargetDesc,
+  type TextureDesc,
+} from './render/pass.js';
+
 // View (plan §9.5, §9.6)
-export { EditorView, type EditorViewConfig, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { EditorView, type EditorViewConfig, type FrameHold, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
 export { CLIPBOARD_MIME, copyLinesPayload, copyPayload, cutSpec, pasteSpec, readPayload, type ClipboardPayload } from './view/clipboard.js';
 export { contextKey, ContextKeys, detectPlatform, type ContextKeyInfo, type ContextKeySpec, type ContextKeyType, type ContextListener, type ContextValue } from './view/context-keys.js';
 export { diffText, type TextDiff } from './view/input.js';

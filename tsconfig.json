@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/core" },
     { "path": "packages/keys" },
+    { "path": "packages/motion-blur" },
     { "path": "apps/demo" },
     { "path": "spikes" }
   ]

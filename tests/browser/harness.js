@@ -1,13 +1,48 @@
 // Page side of the browser tests: builds editors on the benchmark bundle in lockstep mode (test
 // clock, injected input, GL spy; benchmark plan §4.6) and answers the runner's queries.
 import * as core from '../../packages/core/dist/index.bench.js';
+// Imports 'glyphpad' itself; the page's import map points that at the bundle above.
+import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 
-const { EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
+const { Compartment, EditorView, GpuDevice, bench, fullscreenPass, history, inputHooks, inputIntents, renderPass, SelectionBuilder, codeId, keystroke } = core;
+const { motionBlur } = motionBlurPlugin;
+const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/motion-blur/dist/index.bench.js'];
 
 const FAMILY = 'JetBrains Mono Test';
 const clock = bench.useTestClock(document);
 const views = [];
+const effects = [];
 let spies = [];
+/** `ctx.restored` at every setup of the probe pass. */
+const probeSetups = [];
+/** A scene-stage pass that draws nothing and records its setups (context-loss test). */
+const probePass = renderPass.of({
+  id: 'probe',
+  stage: 'scene:overlay',
+  setup(ctx) {
+    probeSetups.push(ctx.restored);
+  },
+  render() {},
+});
+const brokenShader = fullscreenPass({ id: 'broken', fragment: '#version 300 es\nvoid main() { nope; }' });
+const throwingPass = renderPass.of({
+  id: 'throws',
+  stage: 'post',
+  render() {
+    throw new Error('render failed on purpose');
+  },
+});
+
+/** Extensions for a view's effect compartment: { blur: options | true, probe, broken, throws }. */
+function fx(spec) {
+  if (!spec) return [];
+  const out = [];
+  if (spec.blur) out.push(motionBlur(spec.blur === true ? {} : spec.blur));
+  if (spec.probe) out.push(probePass);
+  if (spec.broken) out.push(brokenShader);
+  if (spec.throws) out.push(throwingPass);
+  return out;
+}
 
 async function loadFont() {
   const face = new FontFace(FAMILY, 'url(/tests/browser/fonts/JetBrainsMono-Regular.woff2)');
@@ -97,7 +132,7 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null }) {
     await fontReady;
     if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
     const parent = box(width, height, left, top);
@@ -108,7 +143,9 @@ const api = {
       api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap() });
       gpu = api.sharedDevice;
     }
-    const extensions = [history()];
+    const compartment = new Compartment();
+    effects.push(compartment);
+    const extensions = [history(), compartment.of(fx(fxSpec))];
     if (hooks) extensions.push(loggingHooks(hooks));
     if (intents !== undefined) extensions.push(inputIntents.of(intents));
     const view = new EditorView({
@@ -127,6 +164,34 @@ const api = {
     return views.length - 1;
   },
   settle,
+  /** Reconfigures view `i`'s effect compartment (see `fx`). */
+  setEffects(i, spec) {
+    views[i].dispatch({ effects: effects[i].reconfigure(fx(spec)) });
+  },
+  /** Pins FrameInfo.scrollVelocity.y (CSS px/s), or unpins it with null. */
+  pinVelocity(i, vy) {
+    bench.pinScrollVelocity(views[i], vy === null ? null : { x: 0, y: vy });
+  },
+  passInfo(i) {
+    const v = views[i];
+    const c = v.stats.counters;
+    return {
+      velocity: Array.from(v.frameInfo.scrollVelocity),
+      passesRun: c[17],
+      activeHolds: c[18],
+      targetsAlive: c[9],
+      holds: v.stats.activeHolds,
+      passes: v.stats.passes,
+      gpuMemory: v.stats.gpuMemory,
+      errors: Object.fromEntries(v.passErrors),
+      probeSetups: probeSetups.slice(),
+      framePending: clock.framePending,
+    };
+  },
+  onPassError(i) {
+    api.passErrorEvents = 0;
+    views[i].on('passerror', () => api.passErrorEvents++);
+  },
   step(n = 1, ms = 1000 / 60) {
     for (let i = 0; i < n; i++) clock.step(ms);
   },
@@ -190,7 +255,11 @@ const api = {
       seen.add(o);
       if (typeof o.constructor === 'function' && isNative(o.constructor)) return;
       protos.add(Object.getPrototypeOf(o));
-      for (const k of Object.keys(o)) visit(o[k], depth + 1);
+      for (const k of Object.keys(o)) {
+        // Closures held by reachable objects: render pass specs and their plugin callbacks.
+        if (typeof o[k] === 'function') fns.add(o[k]);
+        else visit(o[k], depth + 1);
+      }
     };
     visit(views[i], 0);
     for (const v of Object.values(core)) {
@@ -368,5 +437,6 @@ const api = {
   },
 };
 
+api.PLUGIN_BUNDLES = PLUGIN_BUNDLES;
 window.t = api;
 window.tReady = fontReady.then(() => true);

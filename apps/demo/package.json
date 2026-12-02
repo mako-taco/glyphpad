@@ -6,6 +6,7 @@
   "description": "Demo editor: glyphpad with the @glyphpad/keys VS Code keymap, a command palette, large documents, themes and the stats overlay.",
   "dependencies": {
     "@glyphpad/keys": "workspace:*",
+    "@glyphpad/motion-blur": "workspace:*",
     "glyphpad": "workspace:*"
   },
   "scripts": {

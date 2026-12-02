@@ -59,7 +59,22 @@ export interface MetricsSummary {
     momentumEvents: number;
   };
   longAnimationFrames: number;
+  /** Editor frames that ran GPU passes (counter `passes`); null for exports without the counter. */
+  passes: PassSummary | null;
   worst: WorstFrame[];
+}
+
+export interface PassSummary {
+  editorFrames: number;
+  cpu: Pcts;
+  /** Post-chain GPU µs from timer queries (counter `gpuPassUs`); null when never measured. */
+  gpuUs: Pcts | null;
+  gpuSamples: number;
+  /** Display frames that ran a pass: their intervals, and long and dropped frames among them. */
+  ticks: number;
+  frameInterval: Pcts;
+  longFrames: number;
+  droppedFrames: number;
 }
 
 /** Nearest-rank percentile of an ascending array. */
@@ -177,6 +192,7 @@ export function summarize(ex: MetricsExport, worstCount = 5): MetricsSummary {
 
   const nf = ex.frames.length;
   return {
+    passes: summarizePasses(ex, period),
     durationS: ex.durationMs / 1000,
     ticks: ticks.length,
     editorFrames: nf,
@@ -205,6 +221,32 @@ export function summarize(ex: MetricsExport, worstCount = 5): MetricsSummary {
   };
 }
 
+function summarizePasses(ex: MetricsExport, period: number): PassSummary | null {
+  const cPasses = ex.counterNames.indexOf('passes');
+  const cGpu = ex.counterNames.indexOf('gpuPassUs');
+  if (cPasses < 0) return null;
+  const frames = ex.frames.filter((f) => (f.counters[cPasses] ?? 0) > 0);
+  const gpu = cGpu < 0 ? [] : frames.map((f) => f.counters[cGpu] ?? -1).filter((us) => us > 0);
+  const ticks = [...new Set(frames.map((f) => f.tick))].filter((i) => i > 0 && i < ex.ticks.length);
+  const intervals = ticks.map((i) => ex.ticks[i]!.dt);
+  let longFrames = 0;
+  let dropped = 0;
+  for (const dt of intervals) {
+    if (dt > period * 1.5) longFrames++;
+    dropped += Math.max(0, Math.round(dt / period) - 1);
+  }
+  return {
+    editorFrames: frames.length,
+    cpu: pcts(frames.map((f) => f.cpuMs)),
+    gpuUs: gpu.length ? pcts(gpu) : null,
+    gpuSamples: gpu.length,
+    ticks: ticks.length,
+    frameInterval: pcts(intervals),
+    longFrames,
+    droppedFrames: dropped,
+  };
+}
+
 function mag(e: { deltaX: number; deltaY: number }): number {
   return Math.max(Math.abs(e.deltaX), Math.abs(e.deltaY));
 }
@@ -212,6 +254,18 @@ function mag(e: { deltaX: number; deltaY: number }): number {
 const f1 = (n: number): string => n.toFixed(1);
 const f2 = (n: number): string => n.toFixed(2);
 const p = (x: Pcts, f = f1): string => `p50 ${f(x.p50)} p95 ${f(x.p95)} p99 ${f(x.p99)} max ${f(x.max)}`;
+
+function passLines(ex: MetricsExport, s: MetricsSummary): string[] {
+  const blur = ex.env.effects?.motionBlur;
+  const out: string[] = [];
+  if (ex.env.effects) out.push(`effects: motion blur ${blur === null || blur === undefined ? 'off' : `on, strength ${blur}`}`);
+  const ps = s.passes;
+  if (!ps || ps.editorFrames === 0) return out;
+  const gpu = ps.gpuUs ? `GPU µs ${p(ps.gpuUs, (n) => String(Math.round(n)))} (${ps.gpuSamples} timer queries)` : 'GPU time unknown (no EXT_disjoint_timer_query_webgl2)';
+  out.push(`GPU passes: ${ps.editorFrames} editor frames, CPU ms ${p(ps.cpu, f2)} · ${gpu}`);
+  out.push(`  display frames with passes: ${ps.ticks}, interval ms ${p(ps.frameInterval)} · long ${ps.longFrames}, dropped ${ps.droppedFrames}`);
+  return out;
+}
 
 /** Plain-text summary for pasting into chat. */
 export function formatSummary(ex: MetricsExport, s: MetricsSummary = summarize(ex)): string {
@@ -232,6 +286,7 @@ export function formatSummary(ex: MetricsExport, s: MetricsSummary = summarize(e
     `uploads: mean ${Math.round(s.uploadBytesPerFrame.mean)} B/frame, max ${Math.round(s.uploadBytesPerFrame.max)} B · rows laid out ${f2(s.rowsLaidOutPerFrame)}/frame`,
     `wheel: ${ww.events} events in ${ww.gestures} gestures, ${Math.round(ww.ratePerSec)}/s while active, per frame mean ${f1(ww.perFrame.mean)} max ${ww.perFrame.max} · modes ${JSON.stringify(ww.deltaModes)} · |dy| ${p(ww.absDeltaY)} · fractional ${Math.round(ww.fractionalShare * 100)}% · momentum tails ${ww.momentumGestures} (${ww.momentumEvents} events, inferred)`,
     `long animation frames: ${s.longAnimationFrames}`,
+    ...passLines(ex, s),
     'worst frames (tick, t s, interval ms, editor CPU ms, upload B, wheel events, scroll Δ CSS px, LoAF ms, forced layout ms):',
   ];
   for (const w of s.worst) {

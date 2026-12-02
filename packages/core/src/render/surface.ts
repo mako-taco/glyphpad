@@ -4,6 +4,7 @@ import { C_UPLOAD_CELL, C_UPLOAD_RECTS, C_UPLOAD_ROWS } from '../frame/stats.js'
 import { ROW_TEXEL_DIRTY, RowTable } from '../layout/row-table.js';
 import type { AtlasFont, GlyphAtlas } from './atlas.js';
 import type { GpuDevice } from './device.js';
+import type { FrameGraph } from './graph.js';
 import { InstanceStreams, STREAM_CELL, STREAM_COUNT, STREAM_GLYPH } from './instances.js';
 
 // Surface (plan §7.6.1): what one editor owns on a Device. Its visible canvas, size and DPR, the
@@ -70,6 +71,8 @@ export class Surface {
   private _rectCapacity = 0;
   /** Set on context restore: the view re-lays-out everything. */
   restored = false;
+  /** The frame graph of plugin passes (§7.5), set by the view while its configuration has any. */
+  graph: FrameGraph | null = null;
   /** Called after a context restore, so the owner can schedule a full frame. */
   onRestored: (() => void) | null = null;
 

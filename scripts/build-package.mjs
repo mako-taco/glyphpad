@@ -17,6 +17,8 @@ rmSync(resolve(pkgDir, 'dist'), { recursive: true, force: true });
 const common = {
   entryPoints: [resolve(pkgDir, 'src/index.ts')],
   bundle: true,
+  // Plugin packages import glyphpad; bundling it would give them their own copy of every facet.
+  external: Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }),
   format: 'esm',
   platform: 'neutral',
   target: 'es2020',

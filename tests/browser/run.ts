@@ -39,7 +39,11 @@ const server = createServer((req, res) => {
 });
 await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-writeFileSync(join(outDir, 'index.html'), '<!doctype html><html><body style="margin:0"></body></html>');
+// Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
+writeFileSync(
+  join(outDir, 'index.html'),
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js"}}</script></head><body style="margin:0"></body></html>',
+);
 
 const browser: Browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--font-render-hinting=none', `--js-flags=--allow-natives-syntax ${process.env.JSFLAGS ?? ''}`],
@@ -91,8 +95,59 @@ async function golden(ctx: Ctx, name: string, png: string, maxPctOver32 = 0.5): 
   return null;
 }
 
+function sorted(o: Record<string, number>): string {
+  return JSON.stringify(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 function check(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg);
+}
+
+// One 16 B heap number per frame is 9.6 KB per window, in every window. V8 itself allocates a
+// little at interrupt checks (lazy feedback vectors, finalizing concurrently compiled code), which
+// lands in whichever bundle function is running: a few one-off samples, under 1 KB.
+const ALLOC_BUDGET = 1024;
+
+/** Best of up to 3 sampled 600-frame scroll windows: bytes attributed to `bundles`. */
+async function sampleAllocations(cdp: CDPSession, ctx: Ctx, v: number, bundles: string[]): Promise<number> {
+  await cdp.send('HeapProfiler.enable');
+  const src = new Map(bundles.map((b) => [b, readFileSync(join(root, b), 'utf8').split('\n')]));
+  // TestClock.step stands in for the browser calling the rAF callback with a time argument.
+  const EXEMPT = new Set(['step']);
+  let best = Infinity;
+  for (let w = 0; w < 3; w++) {
+    await cdp.send('HeapProfiler.collectGarbage');
+    await cdp.send('HeapProfiler.startSampling', { samplingInterval: 64, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+    await t(ctx, 'scrollLoop', v, 600, 37);
+    const { profile } = (await cdp.send('HeapProfiler.stopSampling')) as { profile: { head: SamplingNode } };
+    const byFn = new Map<string, number>();
+    const exempt = new Map<string, number>();
+    let total = 0;
+    const walk = (n: SamplingNode, owner: string | null, ownerFn: string): void => {
+      const cf = n.callFrame;
+      const bundle = bundles.find((b) => cf.url.endsWith(b));
+      const inBundle = bundle !== undefined;
+      const own = cf.url ? (inBundle ? `${bundle!.split('/')[2]}:${cf.functionName || '(anonymous)'}:${cf.lineNumber + 1}` : null) : owner;
+      const fn = cf.url ? (inBundle ? cf.functionName : '') : ownerFn;
+      if (n.selfSize > 0 && own) {
+        if (EXEMPT.has(fn)) exempt.set(fn, (exempt.get(fn) ?? 0) + n.selfSize);
+        else {
+          total += n.selfSize;
+          byFn.set(own, (byFn.get(own) ?? 0) + n.selfSize);
+        }
+      }
+      for (const c of n.children) walk(c, own, fn);
+    };
+    walk(profile.head, null, '');
+    console.log(`    window ${w + 1}, 600 scroll frames: ${total} B sampled in ${bundles.length > 1 ? 'the bundles' : 'the bundle'}; exempt ${JSON.stringify(Object.fromEntries(exempt))}`);
+    for (const [f, b] of [...byFn].sort((x, y) => y[1] - x[1]).slice(0, 16)) {
+      const [pkg, , line] = f.split(':');
+      console.log(`      ${b} B ${f}: ${src.get(`/packages/${pkg}/dist/index.bench.js`)?.[Number(line) - 1]?.trim().slice(0, 120)}`);
+    }
+    best = Math.min(best, total);
+    if (total === 0) break;
+  }
+  return best;
 }
 
 const SAMPLE = [
@@ -211,48 +266,9 @@ const tests: Record<string, () => Promise<void>> = {
     const optimized = await t(ctx, 'optimizeAll', v);
     await t(ctx, 'scrollLoop', v, 300, 37);
     console.log(`    ${optimized} functions compiled with TurboFan before measuring`);
-    await cdp.send('HeapProfiler.enable');
-    const bundle = '/packages/core/dist/index.bench.js';
-    const src = readFileSync(join(root, bundle), 'utf8').split('\n');
-    // TestClock.step stands in for the browser calling the rAF callback with a time argument.
-    const EXEMPT = new Set(['step']);
-    // One 16 B heap number per frame is 9.6 KB per window, in every window. V8 itself allocates a
-    // little at interrupt checks (lazy feedback vectors, finalizing concurrently compiled code),
-    // which lands in whichever bundle function is running: a few one-off samples, under 1 KB.
-    const BUDGET = 1024;
-    let best = Infinity;
-    for (let w = 0; w < 3; w++) {
-      await cdp.send('HeapProfiler.collectGarbage');
-      await cdp.send('HeapProfiler.startSampling', { samplingInterval: 64, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
-      await t(ctx, 'scrollLoop', v, 600, 37);
-      const { profile } = (await cdp.send('HeapProfiler.stopSampling')) as { profile: { head: SamplingNode } };
-      const byFn = new Map<string, number>();
-      const exempt = new Map<string, number>();
-      let total = 0;
-      const walk = (n: SamplingNode, owner: string | null, ownerFn: string): void => {
-        const cf = n.callFrame;
-        const inBundle = cf.url.endsWith(bundle);
-        const own = cf.url ? (inBundle ? `${cf.functionName || '(anonymous)'}:${cf.lineNumber + 1}` : null) : owner;
-        const fn = cf.url ? (inBundle ? cf.functionName : '') : ownerFn;
-        if (n.selfSize > 0 && own) {
-          if (EXEMPT.has(fn)) exempt.set(fn, (exempt.get(fn) ?? 0) + n.selfSize);
-          else {
-            total += n.selfSize;
-            byFn.set(own, (byFn.get(own) ?? 0) + n.selfSize);
-          }
-        }
-        for (const c of n.children) walk(c, own, fn);
-      };
-      walk(profile.head, null, '');
-      console.log(`    window ${w + 1}, 600 scroll frames: ${total} B sampled in the bundle; exempt ${JSON.stringify(Object.fromEntries(exempt))}`);
-      for (const [f, b] of [...byFn].sort((x, y) => y[1] - x[1]).slice(0, 16)) {
-        console.log(`      ${b} B ${f}: ${src[Number(f.split(':').pop()) - 1]?.trim().slice(0, 120)}`);
-      }
-      best = Math.min(best, total);
-      if (total === 0) break;
-    }
+    const best = await sampleAllocations(cdp, ctx, v, ['/packages/core/dist/index.bench.js']);
     await t(ctx, 'setClock', true);
-    check(best < BUDGET, `scrolling allocated ${best} B in the bundle in the best window`);
+    check(best < ALLOC_BUDGET, `scrolling allocated ${best} B in the bundle in the best window`);
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },
@@ -274,6 +290,161 @@ const tests: Record<string, () => Promise<void>> = {
     writeFileSync(join(outDir, 'context-before.png'), Buffer.from(before.split(',')[1]!, 'base64'));
     writeFileSync(join(outDir, 'context-after.png'), Buffer.from(after.split(',')[1]!, 'base64'));
     check(d.pctOver32 < 0.5, `render after restore differs: ${JSON.stringify(d)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async passesDirectPath() {
+    // §7.5.1: with no pass enabled the editor draws straight to the canvas, with exactly the GL
+    // calls of an editor without passes; after a fling the blur fades out, the frame graph returns
+    // to that path, and the post targets are released 2 s later.
+    const ctx = await open(1);
+    const doc = lines(2000);
+    const plain = await t(ctx, 'create', { doc, width: 560, height: 300 });
+    const fx = await t(ctx, 'create', { doc, width: 560, height: 300, top: 320, effects: { blur: true } });
+    const lineH = (await t(ctx, 'info', plain)).lineH;
+    // Configured but off (velocity pinned at 0 while scrolling).
+    await t(ctx, 'pinVelocity', fx, 0);
+    await t(ctx, 'settle');
+    for (let k = 0; k < 3; k++) {
+      await t(ctx, 'resetSpies');
+      await t(ctx, 'wheel', plain, 0, 3 * lineH);
+      await t(ctx, 'wheel', fx, 0, 3 * lineH);
+      const a = await t(ctx, 'spy', plain);
+      const b = await t(ctx, 'spy', fx);
+      check(sorted(a.calls) === sorted(b.calls), `GL calls differ with a disabled pass:\n  ${sorted(a.calls)}\n  ${sorted(b.calls)}`);
+      check(b.calls.bindFramebuffer === 1 && !b.calls.bindBufferBase && !b.calls.drawArrays, `disabled pass touched GL: ${sorted(b.calls)}`);
+    }
+    let info = await t(ctx, 'passInfo', fx);
+    const spyOff = await t(ctx, 'spy', fx);
+    const base = (await t(ctx, 'spy', plain)).live;
+    check(info.passesRun === 0 && info.targetsAlive === 0 && sorted(spyOff.live) === sorted(base), `disabled pass allocated: ${JSON.stringify(info)} ${sorted(spyOff.live)} vs ${sorted(base)}`);
+    console.log(`    disabled pass: ${Object.values(spyOff.calls as Record<string, number>).reduce((x, y) => x + y, 0)} GL calls per scroll frame, same as without passes; no program compiled (lazy setup)`);
+
+    // A fling: the blur switches on and holds frames.
+    await t(ctx, 'pinVelocity', fx, null);
+    for (let f = 0; f < 8; f++) await t(ctx, 'wheel', fx, 0, 60);
+    info = await t(ctx, 'passInfo', fx);
+    const spyOn = await t(ctx, 'spy', fx);
+    check(info.passesRun === 1 && info.holds.includes('motionBlur'), `blur not on during a fling: ${JSON.stringify(info)}`);
+    check(info.targetsAlive === 1 && spyOn.live.Framebuffer === base.Framebuffer + 1, `one pass should use the scene target only: ${JSON.stringify(info)} ${JSON.stringify(spyOn.live)}`);
+    console.log(`    fling: velocity ${info.velocity[1].toFixed(0)} px/s, ${info.passesRun} pass, ${(info.gpuMemory / 1e6).toFixed(2)} MB of targets`);
+    // It fades out on held frames, then the loop goes idle on the direct path.
+    let frames = 0;
+    for (; frames < 120 && (await t(ctx, 'passInfo', fx)).framePending; frames++) await t(ctx, 'step');
+    info = await t(ctx, 'passInfo', fx);
+    check(!info.framePending && info.holds.length === 0, `frames still held after ${frames} frames: ${JSON.stringify(info)}`);
+    // Below the plugin's threshold (100 px/s); with no hold left, nothing runs another frame.
+    check(info.passesRun === 0 && Math.abs(info.velocity[1]) < 100, `last frame not on the direct path: ${JSON.stringify(info)}`);
+    console.log(`    blur faded out over ${frames} held frames (${((frames * 1000) / 60).toFixed(0)} ms), then idle`);
+    await t(ctx, 'scrollTo', plain, (await t(ctx, 'info', fx)).scrollTop);
+    const d = await t(ctx, 'diff', await shot(ctx, plain), await shot(ctx, fx));
+    check(d.meanAbs === 0, `final frame differs from an editor without the plugin: ${JSON.stringify(d)}`);
+    // Targets go 2 s after the last post pass is disabled.
+    check((await t(ctx, 'spy', fx)).live.Framebuffer === base.Framebuffer + 1, 'scene target released early');
+    await ctx.page.waitForTimeout(2200);
+    const released = (await t(ctx, 'spy', fx)).live;
+    check(released.Framebuffer === base.Framebuffer && released.Texture === base.Texture, `scene target not released 2 s after the blur ended: ${sorted(released)}`);
+    // Removing the plugin drops the frame graph: the same GL calls again.
+    await t(ctx, 'setEffects', fx, null);
+    await t(ctx, 'settle');
+    await t(ctx, 'resetSpies');
+    await t(ctx, 'wheel', plain, 0, lineH);
+    await t(ctx, 'wheel', fx, 0, lineH);
+    const a = await t(ctx, 'spy', plain);
+    const b = await t(ctx, 'spy', fx);
+    check(sorted(a.calls) === sorted(b.calls), `GL calls differ after removing the plugin:\n  ${sorted(a.calls)}\n  ${sorted(b.calls)}`);
+    check((await t(ctx, 'passInfo', fx)).passes.length === 0, 'passes left after removing the plugin');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async motionBlurGolden() {
+    // §7.5.7: a fixed scrollVelocity through the benchmark hooks gives a deterministic blur.
+    const doc = [SAMPLE, SAMPLE, SAMPLE].join('\n');
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc, width: 560, height: 220, effects: { blur: true } });
+      // On a shared Device (another Surface's region of one canvas) the result must be the same.
+      // Created first: `create` settles, which never ends while a pinned velocity holds frames.
+      const sv = await t(ctx, 'create', { doc, width: 560, height: 220, top: 240, shared: true, effects: { blur: true } });
+      const crisp = await shot(ctx, v);
+      await t(ctx, 'pinVelocity', v, 3000);
+      await t(ctx, 'pinVelocity', sv, 3000);
+      await t(ctx, 'step', 3);
+      const blurred = await shot(ctx, v);
+      const err = await golden(ctx, `motion-blur-dpr${dpr}`, blurred);
+      check(!err, err);
+      const d = await t(ctx, 'diff', crisp, blurred);
+      check(d.pctOver32 > 2, `blur not visible: ${JSON.stringify(d)}`);
+      const ds = await t(ctx, 'diff', blurred, await shot(ctx, sv));
+      check(ds.pctOver32 < 0.5, `shared-Device blur differs: ${JSON.stringify(ds)}`);
+      await t(ctx, 'pinVelocity', v, null);
+      await t(ctx, 'pinVelocity', sv, null);
+      await t(ctx, 'settle');
+      const back = await t(ctx, 'diff', crisp, await shot(ctx, v));
+      check(back.meanAbs === 0, `not crisp after the blur: ${JSON.stringify(back)}`);
+      console.log(`    DPR ${dpr}: ${d.pctOver32.toFixed(1)}% of pixels changed by the blur; shared Device matches; crisp after`);
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async zeroAllocBlur() {
+    // Zero allocation per frame with the motion blur on for the whole window (core and plugin).
+    const ctx = await open(1);
+    await t(ctx, 'setClock', false);
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false, effects: { blur: true } });
+    const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
+    await t(ctx, 'scrollLoop', v, 1500, 37);
+    const optimized = await t(ctx, 'optimizeAll', v);
+    await t(ctx, 'scrollLoop', v, 300, 37);
+    const info = await t(ctx, 'passInfo', v);
+    check(info.passesRun === 1 && info.holds.includes('motionBlur'), `blur not on while scrolling: ${JSON.stringify(info)}`);
+    console.log(`    ${optimized} functions compiled with TurboFan; blur on at ${info.velocity[1].toFixed(0)} px/s`);
+    const best = await sampleAllocations(cdp, ctx, v, await ctx.page.evaluate(() => (window as any).t.PLUGIN_BUNDLES));
+    check((await t(ctx, 'passInfo', v)).passesRun === 1, 'blur switched off during the measured windows');
+    await t(ctx, 'setClock', true);
+    check(best < ALLOC_BUDGET, `scrolling with the blur allocated ${best} B in the best window`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async passFailures() {
+    // §7.5.5: context loss re-runs setup with ctx.restored; a failing pass is disabled, reported,
+    // and the chain keeps drawing without it.
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: [SAMPLE, SAMPLE].join('\n'), width: 560, height: 220, effects: { blur: true, probe: true } });
+    await t(ctx, 'onPassError', v);
+    await t(ctx, 'pinVelocity', v, 3000);
+    await t(ctx, 'step', 3);
+    const before = await shot(ctx, v);
+    check((await t(ctx, 'passInfo', v)).passesRun === 2, 'blur and probe should both run');
+    await t(ctx, 'loseContext', v);
+    await ctx.page.waitForFunction(() => (window as any).t.contextLost(0));
+    await t(ctx, 'step', 3);
+    await t(ctx, 'restoreContext', v);
+    await ctx.page.waitForFunction(() => !(window as any).t.contextLost(0));
+    await ctx.page.waitForTimeout(50);
+    await t(ctx, 'step', 5);
+    let info = await t(ctx, 'passInfo', v);
+    check(JSON.stringify(info.probeSetups) === '[false,true]', `setup should re-run once with restored: ${JSON.stringify(info.probeSetups)}`);
+    check(info.passesRun === 2 && info.passes.every((p: { failed: boolean }) => !p.failed), `passes after restore: ${JSON.stringify(info.passes)}`);
+    const d = await t(ctx, 'diff', before, await shot(ctx, v));
+    check(d.pctOver32 < 0.5, `blur after restore differs: ${JSON.stringify(d)}`);
+    // A shader that doesn't compile and a pass that throws in render.
+    await t(ctx, 'setEffects', v, { blur: true, broken: true, throws: true });
+    await t(ctx, 'step', 5);
+    info = await t(ctx, 'passInfo', v);
+    check(info.errors.broken && info.errors.throws, `errors not reported: ${JSON.stringify(info.errors)}`);
+    check((await ctx.page.evaluate(() => (window as any).t.passErrorEvents)) === 2, 'passerror should fire once per failed pass');
+    check(info.passesRun === 1, `only the blur should still run: ${JSON.stringify(info.passes)}`);
+    const d2 = await t(ctx, 'diff', before, await shot(ctx, v));
+    check(d2.pctOver32 < 0.5, `blur with failed passes differs: ${JSON.stringify(d2)}`);
+    console.log(`    restore re-ran setup (restored=true); disabled: ${Object.keys(info.errors).join(', ')}; broken shader: ${String(info.errors.broken).split('\n')[0]}`);
+    await t(ctx, 'pinVelocity', v, null);
+    await t(ctx, 'settle');
+    check(!(await t(ctx, 'passInfo', v)).framePending, 'frames still running after the blur');
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },

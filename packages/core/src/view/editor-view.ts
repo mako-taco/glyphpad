@@ -3,6 +3,7 @@ import { redoDepth, undoDepth } from '../commands/history.js';
 import { DIRTY_ALL, DIRTY_SCROLLBARS, DIRTY_SELECTION, DIRTY_SIZE, DIRTY_VIEWPORT, type DirtySet, DoubleDirtySet } from '../frame/dirty.js';
 import { type FrameBudgetGroup, type FrameClient, FrameScheduler, type IdleTask } from '../frame/scheduler.js';
 import {
+  C_ACTIVE_HOLDS,
   C_DIRTY_ROWS,
   C_GLYPHS_RASTERIZED,
   C_IDLE_SLICES,
@@ -29,6 +30,9 @@ import { cellColumnAt, INFO_INVISIBLE, INFO_MULTI, LineCells, lineColumns, NO_LI
 import { LONG_LINE, LongLineCache, resume } from '../layout/long-lines.js';
 import { ROW_DIRTY, ROW_LONG, ROW_TEXEL_DIRTY } from '../layout/row-table.js';
 import { GpuDevice, type GpuDeviceOptions } from '../render/device.js';
+import { FRAME_BG, FRAME_FG, FrameData, type FrameInfo } from '../render/frame-info.js';
+import { FrameGraph } from '../render/graph.js';
+import { renderPass } from '../render/pass.js';
 import { InstanceStreams, STREAM_CELL, STREAM_FG, STREAM_GLYPH } from '../render/instances.js';
 import { RECT_FLOATS, Surface } from '../render/surface.js';
 import { ChunkedLineTable, type LineColumn } from '../soa/line-table.js';
@@ -91,10 +95,18 @@ export interface EditorViewConfig {
   caretBlink?: number;
 }
 
-export type ViewEvent = 'scroll' | 'budgetexceeded';
+export type ViewEvent = 'scroll' | 'budgetexceeded' | 'passerror';
 export type ViewListener = (view: EditorView) => void;
 
+/** @pluginSurface Keeps frames coming while held (plan §7.5.4). */
+export interface FrameHold {
+  readonly id: string;
+  /** Idempotent. */
+  release(): void;
+}
+
 const INF = NO_LIMIT;
+const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
 const WIDTH_UNKNOWN = 0xffffffff;
 const H_BLOCK = 1024;
 const H_EXTRA = 2048;
@@ -103,6 +115,11 @@ const RASTER_MS = 1;
 const SMOOTH_MS = 120;
 const FRAME_MS = 1000 / 60;
 const GESTURE_MS = 150;
+/** Time constant of the FrameInfo.scrollVelocity moving average. */
+const VELOCITY_TAU_MS = 50;
+/** A gap between frames longer than this restarts the velocity estimate from 0. */
+const VELOCITY_GAP_MS = 250;
+const HOLD_WARN_MS = 30_000;
 const AXIS_X = 1;
 const AXIS_Y = 2;
 const DRAG_V = 1;
@@ -219,7 +236,21 @@ export class EditorView implements FrameClient, IdleTask {
   private _widthLine = 0;
   private _widthsChanged = false;
   private readonly _upload = new Float64Array(2);
-  private readonly _listeners: { scroll: ViewListener[]; budgetexceeded: ViewListener[] } = { scroll: [], budgetexceeded: [] };
+  private readonly _listeners: Record<ViewEvent, ViewListener[]> = { scroll: [], budgetexceeded: [], passerror: [] };
+  // GPU passes (§7.5): the frame graph exists only while the configuration has a renderPass.
+  private readonly _frame = new FrameData();
+  private _graph: FrameGraph | null = null;
+  private _passConfig: unknown = null;
+  private _reducedMotion = false;
+  private _holdCount = 0;
+  private _holdQuietSince = 0;
+  private _holdWarned = false;
+  private _born = -1;
+  private _prevFrame = -1;
+  private _prevScrollX = 0;
+  private _prevScrollY = 0;
+  /** Benchmark hooks: [pinned, x, y] scroll velocity in CSS px/s. */
+  readonly _velocityPin = new Float64Array(3);
   private _overlay: StatsOverlay | null = null;
   private _destroyed = false;
   private readonly _cleanup: (() => void)[] = [];
@@ -263,7 +294,9 @@ export class EditorView implements FrameClient, IdleTask {
     this._padCss = config.paddingLeft ?? 4;
     this._sbCss = config.scrollbars?.size ?? 12;
     this._minThumbCss = config.scrollbars?.minThumb ?? 24;
-    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+    const reduced = motion?.matches ?? false;
+    this._reducedMotion = reduced;
     this._smoothWheel = (config.wheel?.smooth ?? true) && !reduced;
     this._blinkMs = reduced ? 0 : (config.caretBlink ?? 530);
 
@@ -324,6 +357,12 @@ export class EditorView implements FrameClient, IdleTask {
       this._cleanup.push(() => io.disconnect());
     }
     this._watchDpr();
+    if (motion && typeof motion.addEventListener === 'function') {
+      this._listen(motion, 'change', () => {
+        this._reducedMotion = motion.matches;
+        this.scheduler.request(this);
+      });
+    }
     if (globalThis.document?.fonts) {
       const fontString = `${this.metrics.sizeCss}px ${this.metrics.family}`;
       document.fonts.load(fontString).then(
@@ -552,6 +591,48 @@ export class EditorView implements FrameClient, IdleTask {
     };
   }
 
+  /**
+   * @cold Keeps frames coming until `release()` (plan §7.5.4), for passes that animate. Holds are
+   * counted per id and listed in `stats.activeHolds`; a hidden or off-screen view still pauses.
+   */
+  holdFrames(id: string): FrameHold {
+    const holds = this.stats.holds;
+    holds.set(id, (holds.get(id) ?? 0) + 1);
+    this._holdCount++;
+    this._holdWarned = false;
+    this._holdQuietSince = this.scheduler.host.now();
+    this.scheduler.request(this);
+    let held = true;
+    return {
+      id,
+      release: () => {
+        if (!held) return;
+        held = false;
+        const n = (holds.get(id) ?? 1) - 1;
+        if (n > 0) holds.set(id, n);
+        else holds.delete(id);
+        this._holdCount--;
+      },
+    };
+  }
+
+  /** The per-frame values GPU passes read (§7.5.3), filled while the configuration has passes. */
+  get frameInfo(): FrameInfo {
+    return this._frame;
+  }
+
+  /** Errors of disabled render passes, by pass id. */
+  get passErrors(): ReadonlyMap<string, string> {
+    return this._graph?.errors ?? EMPTY_ERRORS;
+  }
+
+  /** @cold Called by the frame graph when a pass is disabled after an error. */
+  _passFailed(_id: string, _message: string): void {
+    const list = this._listeners.passerror;
+    for (let i = 0; i < list.length; i++) list[i]!(this);
+    this.scheduler.request(this);
+  }
+
   /** Asks for a frame (for example after changing something the view reads). */
   requestFrame(): void {
     this.scheduler.request(this);
@@ -596,6 +677,7 @@ export class EditorView implements FrameClient, IdleTask {
     for (const f of this._cleanup) f();
     this.setStatsOverlay(false);
     const device = this.device;
+    this._dropGraph();
     this.surface.destroy();
     if (this._ownsDevice) device.destroy();
     this.dom.remove();
@@ -959,12 +1041,20 @@ export class EditorView implements FrameClient, IdleTask {
     }
     st.mark(STAGE_UPLOAD);
 
+    if (this.state.config !== this._passConfig) this._syncPasses();
+    const g = this._graph;
+    if (g !== null && !this.device.lost) {
+      this._fillFrame(time);
+      if (d.flags !== 0 || dirtyRows > 0 || c[C_GLYPHS_RASTERIZED]! > 0 || c[C_UPLOAD_ATLAS]! > 0 || this.surface.restored) g.sceneValid = false;
+      g.prepare();
+    }
     this.device.render(this.surface);
     this.device.frame++;
     st.mark(STAGE_DRAW);
 
     c[C_INSTANCES] = this.surface.streams.top;
-    c[C_TARGETS_ALIVE] = 0;
+    c[C_TARGETS_ALIVE] = g === null ? 0 : g.targetsAlive;
+    c[C_ACTIVE_HOLDS] = this._holdCount;
     c[C_IDLE_SLICES] = this.scheduler.idleSlices - this._lastIdleSlices;
     this._lastIdleSlices = this.scheduler.idleSlices;
     c[C_MAX_SLICE_MS] = this.scheduler.maxSliceMs;
@@ -977,17 +1067,115 @@ export class EditorView implements FrameClient, IdleTask {
     st.mark(STAGE_DOM);
     if (__BENCH__ && marks) performance.measure('glyphpad.frame', STAGE_NAMES[STAGE_SAMPLE]!);
 
-    if (st.end()) {
+    if (st.end() || (g !== null && g.overBudget)) {
       const list = this._listeners.budgetexceeded;
       for (let i = 0; i < list.length; i++) list[i]!(this);
     }
+    if (__DEV__ && this._holdCount > 0) this._watchHolds(time, d.flags !== 0 || (g !== null && g.any));
     if (atlas.overflow) {
       atlas.reset();
       this.scheduler.request(this);
-    } else if (atlas.pending > 0 || this._animating || this.surface.restored) {
+    } else if (atlas.pending > 0 || this._animating || this.surface.restored || this._holdCount > 0 || (g !== null && g.pending)) {
       this.surface.restored = false;
       this.scheduler.request(this);
+    } else if (g !== null && g.slotCount === 0 && g.targetsAlive === 0) {
+      this._dropGraph();
     }
+  }
+
+  /** @cold The configuration changed: the frame graph takes its passes (§7.5.5). */
+  private _syncPasses(): void {
+    this._passConfig = this.state.config;
+    const specs = this.state.facet(renderPass);
+    if (specs.length === 0 && this._graph === null) return;
+    if (this._graph === null) {
+      this._graph = new FrameGraph(this.device, this.surface, this, this._frame);
+      this.surface.graph = this._graph;
+      this.stats._graph = this._graph;
+      this._prevFrame = -1;
+    }
+    // With no passes left the graph stays until its post targets are released (2 s), so toggling
+    // an effect doesn't reallocate them; then the view drops it and is back to the direct path.
+    this._graph.sync(specs);
+  }
+
+  /** @cold */
+  private _dropGraph(): void {
+    this._graph?.destroy();
+    this._graph = null;
+    this.surface.graph = null;
+    this.stats._graph = null;
+  }
+
+  /** @hot Stage 7: FrameInfo for the passes (§7.5.3). Scroll values in CSS px, velocity in px/s. */
+  private _fillFrame(time: number): void {
+    const f = this._frame;
+    const s = this.surface;
+    const m = this.metrics;
+    const sx = this._left / m.dpr;
+    const sy = this._top / m.dpr;
+    if (this._prevFrame < 0) {
+      if (this._born < 0) this._born = time;
+      this._prevFrame = time - FRAME_MS;
+      this._prevScrollX = sx;
+      this._prevScrollY = sy;
+    }
+    const dt = time - this._prevFrame;
+    const v = f.scrollVelocity;
+    const gap = dt <= 0 || dt > VELOCITY_GAP_MS;
+    const step = gap ? FRAME_MS : dt;
+    if (gap) v[0] = v[1] = 0;
+    const dx = sx - this._prevScrollX;
+    const dy = sy - this._prevScrollY;
+    const a = 1 - Math.exp(-step / VELOCITY_TAU_MS);
+    let vx = v[0]! + ((dx * 1000) / step - v[0]!) * a;
+    let vy = v[1]! + ((dy * 1000) / step - v[1]!) * a;
+    // The average only approaches 0; below 1 px/s it is 0, so passes gated on it switch off.
+    if (vx > -1 && vx < 1) vx = 0;
+    if (vy > -1 && vy < 1) vy = 0;
+    if (__BENCH__ && this._velocityPin[0] === 1) {
+      vx = this._velocityPin[1]!;
+      vy = this._velocityPin[2]!;
+    }
+    v[0] = vx;
+    v[1] = vy;
+    f.scroll[0] = sx;
+    f.scroll[1] = sy;
+    f.scrollDelta[0] = dx;
+    f.scrollDelta[1] = dy;
+    this._prevFrame = time;
+    this._prevScrollX = sx;
+    this._prevScrollY = sy;
+    f.time = (time - this._born) / 1000;
+    f.deltaTime = step > 100 ? 0.1 : step / 1000;
+    f.frameIndex++;
+    f.dpr = m.dpr;
+    f.lineHeight = m.lineH;
+    f.focused = this._focused;
+    f.reducedMotion = this._reducedMotion;
+    f.viewport[0] = this._cssW;
+    f.viewport[1] = this._cssH;
+    f.viewportDevice[0] = s.width;
+    f.viewportDevice[1] = s.height;
+    f.textRect[0] = s.textX;
+    f.textRect[1] = s.textY;
+    f.textRect[2] = s.textW;
+    f.textRect[3] = s.textH;
+    f.cellSize[0] = m.cellW;
+    f.cellSize[1] = m.lineH;
+    f.setColor(FRAME_BG, this._theme.background);
+    f.setColor(FRAME_FG, this._theme.foreground);
+  }
+
+  /** @cold Dev builds: a hold with nothing changing on screen for 30 s is probably a leak (§7.5.4). */
+  private _watchHolds(time: number, visible: boolean): void {
+    if (visible || this._holdWarned) {
+      if (visible) this._holdQuietSince = time;
+      return;
+    }
+    if (time - this._holdQuietSince < HOLD_WARN_MS) return;
+    this._holdWarned = true;
+    console.warn(`glyphpad: frames held for ${HOLD_WARN_MS / 1000} s with no visible change by: ${this.stats.activeHolds.join(', ')}`);
   }
 
   /** @hot Stage 0: sizes, wheel, smooth-scroll animation and thumb drags become one scroll update. */

@@ -56,6 +56,14 @@
         "@glyphpad/keys"
       ],
       "limit": "1 KB"
+    },
+    {
+      "name": "@glyphpad/motion-blur",
+      "path": "packages/motion-blur/dist/index.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "2 KB"
     }
   ],
   "pnpm": {

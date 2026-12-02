@@ -40,6 +40,8 @@ export interface MetricsEnv {
   statsOverlay: boolean;
   prefersReducedMotion: boolean;
   url: string;
+  /** Demo effects when recording stopped: motion blur strength, or null when off. Absent before GPU passes. */
+  effects?: { motionBlur: number | null };
 }
 
 /** One requestAnimationFrame callback of the recorder (one display frame). */

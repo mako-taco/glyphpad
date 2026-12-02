@@ -63,6 +63,13 @@
         font-variant-numeric: tabular-nums;
         opacity: 0.8;
       }
+      #blur-strength {
+        width: 90px;
+      }
+      #blur-value {
+        min-width: 2.5em;
+        font-variant-numeric: tabular-nums;
+      }
       #record.on {
         color: #fff;
         background: #cf222e;
@@ -149,7 +156,7 @@
   <body>
     <header>
       <h1>glyphpad</h1>
-      <span class="note">M4: VS Code-style bindings through <code>@glyphpad/keys</code>. Press <kbd>F1</kbd> for the command palette.</span>
+      <span class="note">M4: VS Code-style bindings through <code>@glyphpad/keys</code>. Press <kbd>F1</kbd> for the command palette. Motion blur is a GPU plugin pass.</span>
       <label>
         Document
         <select id="doc">
@@ -175,6 +182,12 @@
         </select>
       </label>
       <label><input id="stats" type="checkbox" checked /> Stats overlay</label>
+      <label title="GPU post pass from @glyphpad/motion-blur (?blur or ?blur=0.8 in the URL)"><input id="blur" type="checkbox" /> Motion blur</label>
+      <label>
+        Strength
+        <input id="blur-strength" type="range" min="0.05" max="1" step="0.05" value="0.5" disabled />
+        <output id="blur-value" for="blur-strength">0.50</output>
+      </label>
       <button id="record" type="button" title="Record frame timings and input (⌥⇧R, or ?record=10 in the URL)">● Record</button>
       <span id="keys-status" aria-live="polite"></span>
       <span id="status"></span>

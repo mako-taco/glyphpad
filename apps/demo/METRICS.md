@@ -7,7 +7,8 @@ plain-text summary to paste into chat.
 
 - Click **● Record** in the header, or press **⌥⇧R** (Alt+Shift+R). Press it again to stop.
 - Or open the page with `?record` to start recording on load, or `?record=10` to stop by itself
-  after 10 seconds. URL parameters combine, e.g. `?doc=lines&record=10`.
+  after 10 seconds. URL parameters combine, e.g. `?doc=lines&record=10`; `?blur` or `?blur=0.6`
+  turns on the motion blur with that strength.
 - Recording stops by itself after 5 minutes.
 
 When it stops, a panel shows the summary with **Download JSON** and **Copy summary** buttons. While
@@ -50,7 +51,16 @@ recording started, unless the field says otherwise.
 `WEBGL_debug_renderer_info` when available), `webglVersion`, `dpr`, `refreshHz` (estimated from the
 median tick interval), `screen` and `viewport` (CSS px), `canvas` (backing store `width`/`height` in
 device px, `cssWidth`/`cssHeight`), `font` (`family`, `sizePx`, `cellW`, `lineH` in device px),
-`doc` (`key`, `lines`, `chars`), `statsOverlay`, `prefersReducedMotion` and `url`.
+`doc` (`key`, `lines`, `chars`), `statsOverlay`, `prefersReducedMotion`, `url`, and `effects`
+(`motionBlur`: the blur strength when recording stopped, or `null` when it was off; absent in
+exports from before GPU passes).
+
+GPU passes add three counters at the end of `counterNames`: `passes` (plugin passes run in the
+frame), `activeHolds` (frame holds, plan §7.5.4) and `gpuPassUs` (GPU time of the post chain in µs
+from `EXT_disjoint_timer_query_webgl2`, a few frames late; −1 while unknown, 0 when no pass ran).
+`targetsAlive` counts the offscreen render targets of the passes. The summary reports frames with
+passes separately: their CPU time, GPU time when the browser exposes timer queries, and the
+display-frame intervals, long frames and dropped frames of the display frames they ran in.
 
 ### Coalesced and momentum events
 

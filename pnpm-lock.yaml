@@ -47,6 +47,9 @@ importers:
       '@glyphpad/keys':
         specifier: workspace:*
         version: link:../../packages/keys
+      '@glyphpad/motion-blur':
+        specifier: workspace:*
+        version: link:../../packages/motion-blur
       glyphpad:
         specifier: workspace:*
         version: link:../../packages/core
@@ -54,6 +57,12 @@ importers:
   packages/core: {}
 
   packages/keys: {}
+
+  packages/motion-blur:
+    devDependencies:
+      glyphpad:
+        specifier: workspace:*
+        version: link:../core
 
   spikes:
     dependencies:

@@ -13,6 +13,8 @@ export interface RecorderContext {
   view(): EditorView | null;
   docKey(): string;
   statsOverlay(): boolean;
+  /** Motion blur strength, or null when off. */
+  motionBlur(): number | null;
 }
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
@@ -207,6 +209,7 @@ export class MetricsRecorder {
       statsOverlay: this._ctx.statsOverlay(),
       prefersReducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
       url: location.href,
+      effects: { motionBlur: this._ctx.motionBlur() },
     };
   }
 }

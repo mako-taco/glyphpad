@@ -1,0 +1,28 @@
+{
+  "name": "@glyphpad/motion-blur",
+  "version": "0.0.0",
+  "description": "Motion blur while scrolling: a glyphpad GPU post pass built on the public renderPass API.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "bench": "./dist/index.bench.js",
+      "development": "./dist/index.dev.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "glyphpad": "workspace:*"
+  },
+  "devDependencies": {
+    "glyphpad": "workspace:*"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs ."
+  }
+}

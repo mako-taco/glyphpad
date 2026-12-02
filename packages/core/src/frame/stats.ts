@@ -3,6 +3,7 @@
 // counters next to them. Counters are incremented in preallocated slots, so they stay in production
 // builds (MEM-2); everything else in the benchmark hooks is __BENCH__-only.
 
+import type { PassStat } from '../render/graph.js';
 import { benchState } from './bench-state.js';
 import { frameClock } from './clock.js';
 
@@ -35,7 +36,10 @@ export const C_GLYPHS_RASTERIZED = 13;
 export const C_TRANSACTIONS = 14;
 export const C_IDLE_SLICES = 15;
 export const C_MAX_SLICE_MS = 16;
-export const COUNTER_COUNT = 17;
+export const C_PASSES = 17;
+export const C_ACTIVE_HOLDS = 18;
+export const C_GPU_PASS_US = 19;
+export const COUNTER_COUNT = 20;
 export const COUNTER_NAMES: readonly string[] = [
   'uploadBytes.cell',
   'uploadBytes.glyph',
@@ -54,6 +58,9 @@ export const COUNTER_NAMES: readonly string[] = [
   'transactionsCoalesced',
   'idleSlices',
   'maxSliceMs',
+  'passes',
+  'activeHolds',
+  'gpuPassUs',
 ];
 
 /** Steady-state CPU budget per frame (plan §3.1, D16). */
@@ -78,6 +85,10 @@ export class FrameStats {
   /** Frames whose total exceeded the budget. */
   overBudget = 0;
   budgetMs = FRAME_BUDGET_MS;
+  /** Frame holds by id and count (plan §7.5.4), kept by the view. */
+  readonly holds = new Map<string, number>();
+  /** The view's frame graph while it has plugin passes. */
+  _graph: { stats(): readonly PassStat[]; readonly gpuBytes: number } | null = null;
   /** Ring index of the frame in progress. */
   private _at = 0;
   // Clock readings stay inside FrameStats: a double passed to a call that isn't inlined is boxed,
@@ -132,6 +143,21 @@ export class FrameStats {
     this.total.fill(0);
     this.stages.fill(0);
     this.counterRing.fill(0);
+  }
+
+  /** @cold Ids holding frames (§7.5.4): an editor that never goes idle shows who keeps it busy. */
+  get activeHolds(): readonly string[] {
+    return [...this.holds.keys()];
+  }
+
+  /** @cold Per-pass CPU time, state and errors (§7.5.6). */
+  get passes(): readonly PassStat[] {
+    return this._graph?.stats() ?? [];
+  }
+
+  /** Bytes of offscreen render targets held for plugin passes (§7.5.5). */
+  get gpuMemory(): number {
+    return this._graph?.gpuBytes ?? 0;
   }
 
   /** Number of frames held in the ring. */

@@ -1,4 +1,5 @@
-import { EditorState, EditorView, darkTheme, history, lightTheme } from '../../../packages/core/src/index.js';
+import { Compartment, EditorState, EditorView, darkTheme, history, lightTheme, type Extension } from '../../../packages/core/src/index.js';
+import { motionBlur } from '../../../packages/motion-blur/src/index.js';
 import { longLine, manyLines, sampleDoc } from './docs.js';
 import { Shell } from './keymap/shell.js';
 import { MetricsRecorder } from './metrics/recorder.js';
@@ -13,6 +14,11 @@ const docSel = $<HTMLSelectElement>('doc');
 const themeSel = $<HTMLSelectElement>('theme');
 const sizeSel = $<HTMLSelectElement>('size');
 const statsBox = $<HTMLInputElement>('stats');
+const blurBox = $<HTMLInputElement>('blur');
+const blurStrength = $<HTMLInputElement>('blur-strength');
+const blurValue = $<HTMLOutputElement>('blur-value');
+/** The motion-blur plugin lives in a compartment of every document's state. */
+const effects = new Compartment();
 const status = $<HTMLSpanElement>('status');
 const shell = new Shell($<HTMLSpanElement>('keys-status'));
 
@@ -27,7 +33,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history(), shell.extensions] });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history(), shell.extensions, effects.of(blurExtension())] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }
@@ -46,6 +52,22 @@ function keepState(): void {
   if (view && shownKey) cache.set(shownKey, view.state);
 }
 
+function blurStrengthValue(): number | null {
+  return blurBox.checked ? Number(blurStrength.value) : null;
+}
+
+function blurExtension(): Extension {
+  const strength = blurStrengthValue();
+  return strength === null ? [] : motionBlur({ strength });
+}
+
+/** Applies the toggle and slider; cached documents get it when they're shown again. */
+function applyBlur(): void {
+  blurValue.textContent = Number(blurStrength.value).toFixed(2);
+  blurStrength.disabled = !blurBox.checked;
+  view?.dispatch({ effects: effects.reconfigure(blurExtension()) });
+}
+
 function mount(): void {
   keepState();
   view?.destroy();
@@ -58,6 +80,7 @@ function mount(): void {
     statsOverlay: statsBox.checked,
   });
   shell.view = view;
+  applyBlur();
   view.focus();
   (window as unknown as { view: EditorView | null }).view = view;
 }
@@ -74,6 +97,12 @@ async function loadFont(): Promise<void> {
 const params = new URLSearchParams(location.search);
 if (params.get('theme') === 'dark' || (!params.has('theme') && matchMedia('(prefers-color-scheme: dark)').matches)) themeSel.value = 'dark';
 if (params.has('doc') && docs[params.get('doc')!]) docSel.value = params.get('doc')!;
+// ?blur turns motion blur on; ?blur=0.8 also sets its strength.
+if (params.has('blur') && params.get('blur') !== '0') {
+  blurBox.checked = true;
+  const strength = Number(params.get('blur'));
+  if (strength > 0 && strength <= 1) blurStrength.value = String(strength);
+}
 document.documentElement.dataset.theme = themeSel.value;
 
 docSel.addEventListener('change', () => {
@@ -83,6 +112,7 @@ docSel.addEventListener('change', () => {
     keepState();
     shownKey = docSel.value;
     view?.setState(stateFor(docSel.value));
+    applyBlur();
     view?.focus();
   }, 16);
 });
@@ -92,6 +122,8 @@ themeSel.addEventListener('change', () => {
 });
 sizeSel.addEventListener('change', mount);
 statsBox.addEventListener('change', () => view?.setStatsOverlay(statsBox.checked));
+blurBox.addEventListener('change', applyBlur);
+blurStrength.addEventListener('input', applyBlur);
 
 // --- Metrics recording (apps/demo/METRICS.md) ------------------------------------------------------
 
@@ -99,7 +131,7 @@ const recordBtn = $<HTMLButtonElement>('record');
 const panel = $<HTMLDivElement>('metrics');
 const summaryEl = $<HTMLPreElement>('metrics-summary');
 const note = $<HTMLSpanElement>('metrics-note');
-const recorder = new MetricsRecorder({ view: () => view, docKey: () => docSel.value, statsOverlay: () => statsBox.checked });
+const recorder = new MetricsRecorder({ view: () => view, docKey: () => docSel.value, statsOverlay: () => statsBox.checked, motionBlur: blurStrengthValue });
 let lastExport: MetricsExport | null = null;
 let lastSummary = '';
 let recordTimer: ReturnType<typeof setInterval> | null = null;

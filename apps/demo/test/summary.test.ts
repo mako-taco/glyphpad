@@ -100,4 +100,25 @@ describe('metrics summary', () => {
     expect(text).toContain('long 1, dropped 5');
     expect(text.split('\n').length).toBeLessThan(25);
   });
+
+  it('reports frames with GPU passes, their GPU time and the display frames they ran in', () => {
+    const ex = fixture();
+    ex.counterNames = Array.from({ length: 17 }, (_, i) => `c${i}`).concat(['passes', 'activeHolds', 'gpuPassUs']);
+    ex.env.effects = { motionBlur: 0.5 };
+    // Blur on frames 55–64 (the 50 ms hitch is tick 60), GPU timings arriving for some of them.
+    ex.frames.forEach((f, i) => f.counters.push(i >= 55 && i < 65 ? 1 : 0, 0, i >= 57 && i < 65 ? 400 + i : i >= 55 && i < 65 ? -1 : 0));
+    const ps = summarize(ex).passes!;
+    expect(ps.editorFrames).toBe(10);
+    expect(ps.gpuSamples).toBe(8);
+    expect(ps.gpuUs!.max).toBe(464);
+    expect(ps.ticks).toBe(10);
+    expect(ps.longFrames).toBe(1);
+    expect(ps.droppedFrames).toBe(5);
+    const text = formatSummary(ex);
+    expect(text).toContain('effects: motion blur on, strength 0.5');
+    expect(text).toContain('GPU passes: 10 editor frames');
+    expect(text).toContain('(8 timer queries)');
+    // Exports from before GPU passes have no `passes` counter.
+    expect(summarize(fixture()).passes).toBeNull();
+  });
 });

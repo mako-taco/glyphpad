@@ -22,6 +22,8 @@ await build({
   minify: true,
   sourcemap: true,
   define: { __DEV__: 'false', __BENCH__: 'false' },
+  // Plugins import 'glyphpad': the same core sources the demo imports, so there's one copy of each facet.
+  alias: { glyphpad: resolve(dir, '../../packages/core/src/index.ts') },
   legalComments: 'none',
   logLevel: 'warning',
 });

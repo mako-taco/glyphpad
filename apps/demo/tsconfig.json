@@ -2,8 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "rootDir": ".",
-    "outDir": ".tsbuild"
+    "outDir": ".tsbuild",
+    "paths": { "glyphpad": ["../../packages/core/src/index.ts"] }
   },
   "include": ["src"],
-  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/keys" }]
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/keys" }, { "path": "../../packages/motion-blur" }]
 }

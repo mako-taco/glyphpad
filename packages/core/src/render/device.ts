@@ -1,6 +1,8 @@
 import type { FrameBudgetGroup } from '../frame/scheduler.js';
 import { C_DRAW_CALLS, C_PROGRAM_SWITCHES } from '../frame/stats.js';
 import { type AtlasFont, GlyphAtlas } from './atlas.js';
+import { type FrameGraph, type SharedProgram, STAGE_SCENE_BG, STAGE_SCENE_OVERLAY, STAGE_SCENE_TEXT } from './graph.js';
+import type { PassCaps } from './pass.js';
 import { GLYPH_FS, GLYPH_VS, RECT_FS, RECT_VS } from './shaders.js';
 import type { Surface } from './surface.js';
 
@@ -83,6 +85,10 @@ export class GpuDevice implements FrameBudgetGroup {
   readonly surfaces: Surface[] = [];
   readonly stats = { contextLosses: 0, restores: 0, programSwitches: 0, drawCalls: 0 };
   readonly maxAtlasPages: number;
+  /** Extensions plugin passes can use (§7.5.2). */
+  passCaps: PassCaps = { floatTargets: false, parallelCompile: false, timerQuery: false, maxTextureSize: 0 };
+  /** Pass programs by source, shared by every Surface (§7.6.6). */
+  readonly _programs = new Map<string, SharedProgram>();
   private readonly _atlases = new Map<string, GlyphAtlas>();
   private _glyph!: GlyphProgram;
   private _rect!: RectProgram;
@@ -147,6 +153,12 @@ export class GpuDevice implements FrameBudgetGroup {
     this._rect = { program: r, uView: gl.getUniformLocation(r, 'uView') };
     this._current = null;
     for (const atlas of this._atlases.values()) atlas.attach(gl);
+    this.passCaps = {
+      floatTargets: gl.getExtension('EXT_color_buffer_float') !== null,
+      parallelCompile: gl.getExtension('KHR_parallel_shader_compile') !== null,
+      timerQuery: gl.getExtension('EXT_disjoint_timer_query_webgl2') !== null,
+      maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
+    };
   }
 
   /** @cold The shared atlas for a font configuration (plan §7.6.5), refcounted by Surface. */
@@ -194,6 +206,8 @@ export class GpuDevice implements FrameBudgetGroup {
   private _onLost(): void {
     this.lost = true;
     this.stats.contextLosses++;
+    this._programs.clear();
+    for (let i = 0; i < this.surfaces.length; i++) this.surfaces[i]!.graph?.lost();
   }
 
   /** @cold Rebuilds programs and atlases; Surfaces re-create their buffers and lay out again. */
@@ -201,6 +215,7 @@ export class GpuDevice implements FrameBudgetGroup {
     if (this._destroyed) return;
     this.lost = false;
     this.stats.restores++;
+    this._programs.clear();
     this._init();
     for (let i = 0; i < this.surfaces.length; i++) this.surfaces[i]!._restore();
   }
@@ -215,7 +230,6 @@ export class GpuDevice implements FrameBudgetGroup {
     const gl = this.gl;
     const w = surface.width;
     const h = surface.height;
-    const counters = surface.counters;
     let y0 = 0;
     if (this.shared) {
       const c = this.canvas;
@@ -225,7 +239,57 @@ export class GpuDevice implements FrameBudgetGroup {
       }
       y0 = c.height - h;
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const g = surface.graph;
+    if (g === null || !g.any) {
+      // The default (§7.5.1): straight to the canvas, no offscreen target.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this._scene(surface, y0, null);
+      this._chrome(surface, y0);
+    } else {
+      g.begin(y0);
+      if (g.postCount > 0 && g.ready()) {
+        if (!g.sceneValid) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, g.sceneTarget.framebuffer);
+          this._scene(surface, 0, g);
+          if (g.chromeInScene) this._chrome(surface, 0);
+          g.sceneValid = true;
+        }
+        g.runPost(y0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        if (!g.chromeInScene) {
+          this._state(y0, w, h);
+          this._chrome(surface, y0);
+        }
+      } else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        this._scene(surface, y0, g);
+        this._chrome(surface, y0);
+      }
+    }
+    gl.bindVertexArray(null);
+    this._current = null;
+    this.stats.drawCalls = surface.counters[C_DRAW_CALLS]!;
+    if (this.shared) surface._present(this.canvas, y0);
+  }
+
+  /** @hot The state the core's draws rely on, re-applied after plugin passes (§7.5.2). */
+  private _state(y0: number, w: number, h: number): void {
+    const gl = this.gl;
+    gl.viewport(0, y0, w, h);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.SCISSOR_TEST);
+    gl.scissor(0, y0, w, h);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+
+  /** @hot The scene layer into the bound framebuffer: background, text and the scene-stage passes. */
+  private _scene(surface: Surface, y0: number, g: FrameGraph | null): void {
+    const gl = this.gl;
+    const w = surface.width;
+    const h = surface.height;
+    const counters = surface.counters;
     gl.viewport(0, y0, w, h);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
@@ -236,6 +300,7 @@ export class GpuDevice implements FrameBudgetGroup {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (g !== null && g.runScene(STAGE_SCENE_BG, y0) > 0) this._state(y0, w, h);
 
     const textScissorY = y0 + h - surface.textY - surface.textH;
     if (surface.underRects > 0) {
@@ -273,20 +338,26 @@ export class GpuDevice implements FrameBudgetGroup {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.streams.top);
       counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
     }
-
-    const overEnd = surface.underRects + surface.textRects;
+    if (g !== null && g.runScene(STAGE_SCENE_TEXT, y0) > 0) this._state(y0, w, h);
     if (surface.textRects > 0) {
       gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
       this._rects(surface, w, h, surface.underRects, surface.textRects, counters);
     }
-    if (surface.rectCount > overEnd) {
-      gl.scissor(0, y0, w, h);
-      this._rects(surface, w, h, overEnd, surface.rectCount - overEnd, counters);
-    }
-    gl.bindVertexArray(null);
+    if (g !== null && g.runScene(STAGE_SCENE_OVERLAY, y0) > 0) this._state(y0, w, h);
+  }
+
+  /** @hot The chrome layer (scrollbars and other rects outside the text), drawn after the post chain unless a pass includes it. */
+  private _chrome(surface: Surface, y0: number): void {
+    const overEnd = surface.underRects + surface.textRects;
+    if (surface.rectCount <= overEnd) return;
+    const gl = this.gl;
+    gl.scissor(0, y0, surface.width, surface.height);
+    this._rects(surface, surface.width, surface.height, overEnd, surface.rectCount - overEnd, surface.counters);
+  }
+
+  /** @hot Plugin code may have changed any GL state: the next core draw re-binds its program. */
+  _invalidateState(): void {
     this._current = null;
-    this.stats.drawCalls = counters[C_DRAW_CALLS]!;
-    if (this.shared) surface._present(this.canvas, y0);
   }
 
   /** @hot Draws `count` rectangles from `first` under the current scissor. */

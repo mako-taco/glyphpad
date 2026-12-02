@@ -23,6 +23,8 @@ export interface BenchHooks {
   setMarks(on: boolean): void;
   /** Turns the stage-timing clock on or off (off for allocation runs: each read boxes 16 B). */
   setClock(on: boolean): void;
+  /** Pins FrameInfo.scrollVelocity (CSS px/s) for golden tests of GPU passes; null unpins it. */
+  pinScrollVelocity(view: EditorView, velocity: { x: number; y: number } | null): void;
   TestClock: typeof TestClock;
 }
 
@@ -49,6 +51,13 @@ const hooks: BenchHooks = {
   },
   setClock(on) {
     benchState.clock = on;
+  },
+  pinScrollVelocity(view, velocity) {
+    const pin = view._velocityPin;
+    pin[0] = velocity ? 1 : 0;
+    pin[1] = velocity?.x ?? 0;
+    pin[2] = velocity?.y ?? 0;
+    view.requestFrame();
   },
   TestClock,
 };
