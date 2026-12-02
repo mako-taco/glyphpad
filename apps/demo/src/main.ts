@@ -1,5 +1,8 @@
 import { EditorState, EditorView, darkTheme, lightTheme } from '../../../packages/core/src/index.js';
 import { longLine, manyLines, sampleDoc } from './docs.js';
+import { MetricsRecorder } from './metrics/recorder.js';
+import type { MetricsExport } from './metrics/schema.js';
+import { formatSummary } from './metrics/summary.js';
 
 const FAMILY = 'JetBrains Mono';
 
@@ -74,6 +77,76 @@ themeSel.addEventListener('change', () => {
 sizeSel.addEventListener('change', mount);
 statsBox.addEventListener('change', () => view?.setStatsOverlay(statsBox.checked));
 
+// --- Metrics recording (apps/demo/METRICS.md) ------------------------------------------------------
+
+const recordBtn = $<HTMLButtonElement>('record');
+const panel = $<HTMLDivElement>('metrics');
+const summaryEl = $<HTMLPreElement>('metrics-summary');
+const note = $<HTMLSpanElement>('metrics-note');
+const recorder = new MetricsRecorder({ view: () => view, docKey: () => docSel.value, statsOverlay: () => statsBox.checked });
+let lastExport: MetricsExport | null = null;
+let lastSummary = '';
+let recordTimer: ReturnType<typeof setInterval> | null = null;
+
+function toggleRecording(): void {
+  if (recorder.recording) recorder.stop();
+  else {
+    recorder.start();
+    recordBtn.classList.add('on');
+    recordTimer = setInterval(() => (recordBtn.textContent = `■ Stop (${Math.floor(recorder.elapsedMs / 1000)} s)`), 250);
+    recordBtn.textContent = '■ Stop (0 s)';
+  }
+}
+
+recorder.onStop = (ex) => {
+  if (recordTimer) clearInterval(recordTimer);
+  recordBtn.classList.remove('on');
+  recordBtn.textContent = '● Record';
+  lastExport = ex;
+  lastSummary = formatSummary(ex);
+  summaryEl.textContent = lastSummary;
+  note.textContent = '';
+  panel.hidden = false;
+};
+
+function download(): void {
+  if (!lastExport) return;
+  const blob = new Blob([JSON.stringify(lastExport)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `glyphpad-metrics-${lastExport.recordedAt.replace(/[:.]/g, '-')}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+}
+
+async function copySummary(): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(lastSummary);
+    note.textContent = 'Summary copied.';
+  } catch {
+    getSelection()?.selectAllChildren(summaryEl);
+    note.textContent = 'Clipboard unavailable: the summary is selected, press ⌘C.';
+  }
+}
+
+recordBtn.addEventListener('click', toggleRecording);
+$<HTMLButtonElement>('metrics-download').addEventListener('click', download);
+$<HTMLButtonElement>('metrics-copy').addEventListener('click', () => void copySummary());
+$<HTMLButtonElement>('metrics-close').addEventListener('click', () => (panel.hidden = true));
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyR' && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    e.preventDefault();
+    toggleRecording();
+  }
+});
+
 await loadFont();
 mount();
 (window as unknown as { view: EditorView | null }).view = view;
+(window as unknown as { recorder: MetricsRecorder }).recorder = recorder;
+
+if (params.has('record')) {
+  toggleRecording();
+  const seconds = Number(params.get('record'));
+  if (seconds > 0) setTimeout(() => recorder.stop(), seconds * 1000);
+}

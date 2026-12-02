@@ -21,7 +21,8 @@
     "spike:m1b": "pnpm build && node --expose-gc --max-semi-space-size=256 --max-old-space-size=8192 --import tsx spikes/m1b-commands/bench.ts",
     "spike:browser": "tsx spikes/browser/run.ts",
     "test:browser": "pnpm build && tsx tests/browser/run.ts",
-    "demo:build": "pnpm --filter @glyphpad/demo run build"
+    "demo:build": "pnpm --filter @glyphpad/demo run build",
+    "metrics:summary": "tsx apps/demo/scripts/summarize-metrics.ts"
   },
   "devDependencies": {
     "@size-limit/preset-small-lib": "^14.3.0",

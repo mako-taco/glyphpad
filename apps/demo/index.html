@@ -63,6 +63,28 @@
         font-variant-numeric: tabular-nums;
         opacity: 0.8;
       }
+      #record.on {
+        color: #fff;
+        background: #cf222e;
+        border-color: #cf222e;
+      }
+      #metrics {
+        border-bottom: 1px solid var(--border);
+        padding: 8px 12px;
+      }
+      #metrics .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      #metrics pre {
+        margin: 8px 0 0;
+        max-height: 30vh;
+        overflow: auto;
+        font: 11px/1.4 ui-monospace, Menlo, monospace;
+        white-space: pre-wrap;
+      }
       #editor {
         position: relative;
         flex: 1;
@@ -99,8 +121,19 @@
         </select>
       </label>
       <label><input id="stats" type="checkbox" checked /> Stats overlay</label>
+      <button id="record" type="button" title="Record frame timings and input (⌥⇧R, or ?record=10 in the URL)">● Record</button>
       <span id="status"></span>
     </header>
+    <div id="metrics" hidden>
+      <div class="actions">
+        <strong>Recorded session</strong>
+        <button id="metrics-download" type="button">Download JSON</button>
+        <button id="metrics-copy" type="button">Copy summary</button>
+        <button id="metrics-close" type="button">Close</button>
+        <span id="metrics-note"></span>
+      </div>
+      <pre id="metrics-summary"></pre>
+    </div>
     <div id="editor"></div>
     <script type="module" src="main.js"></script>
   </body>
