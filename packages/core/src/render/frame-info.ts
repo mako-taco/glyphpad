@@ -43,7 +43,7 @@ export interface FrameInfo {
   readonly themeForeground: ReadonlyFloat32Array;
 }
 
-/** Float offsets in the std140 block (see FRAME_GLSL). */
+/** Float offsets in the std140 block (see FRAME_GLSL in gpu/graph.ts). */
 const BG = 0;
 const FG = 4;
 const TEXT_RECT = 8;
@@ -64,30 +64,6 @@ const FOCUSED = 33;
 const REDUCED = 34;
 const QUALITY = 35;
 export const FRAME_FLOATS = 36;
-
-/** The `GlyphpadFrame` block, inserted by `#include <glyphpad/frame>` (binding point 0). */
-export const FRAME_GLSL = `layout(std140) uniform GlyphpadFrame {
-  vec4 themeBackground;
-  vec4 themeForeground;
-  vec4 textRect;
-  vec2 viewport;
-  vec2 viewportDevice;
-  vec2 scroll;
-  vec2 scrollDelta;
-  vec2 scrollVelocity;
-  vec2 cellSize;
-  vec2 mainCursor;
-  vec2 surfaceOrigin;
-  float time;
-  float deltaTime;
-  float frameIndex;
-  float dpr;
-  float lineHeight;
-  float focused;
-  float reducedMotion;
-  float quality;
-} frame;
-`;
 
 /** The writable side of FrameInfo, owned by the view. */
 export class FrameData implements FrameInfo {

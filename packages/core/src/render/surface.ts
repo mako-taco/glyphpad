@@ -4,7 +4,7 @@ import { C_UPLOAD_CELL, C_UPLOAD_RECTS, C_UPLOAD_ROWS } from '../frame/stats.js'
 import { ROW_TEXEL_DIRTY, RowTable } from '../layout/row-table.js';
 import type { AtlasFont, GlyphAtlas } from './atlas.js';
 import type { GpuDevice } from './device.js';
-import type { FrameGraph } from './graph.js';
+import type { FrameGraph } from '../gpu/graph.js';
 import { InstanceStreams, STREAM_CELL, STREAM_COUNT, STREAM_GLYPH } from './instances.js';
 
 // Surface (plan §7.6.1): what one editor owns on a Device. Its visible canvas, size and DPR, the

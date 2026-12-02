@@ -11,6 +11,12 @@
       "bench": "./dist/index.bench.js",
       "development": "./dist/index.dev.js",
       "default": "./dist/index.js"
+    },
+    "./gpu": {
+      "types": "./dist/types/gpu.d.ts",
+      "bench": "./dist/gpu.bench.js",
+      "development": "./dist/gpu.dev.js",
+      "default": "./dist/gpu.js"
     }
   },
   "files": [
@@ -18,5 +24,8 @@
   ],
   "scripts": {
     "build": "node ../../scripts/build-package.mjs ."
-  }
+  },
+  "buildEntries": [
+    "gpu"
+  ]
 }

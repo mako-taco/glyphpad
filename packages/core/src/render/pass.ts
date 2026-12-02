@@ -1,11 +1,15 @@
+import type { FrameGraph } from '../gpu/graph.js';
 import type { ReadonlyInt32Array } from '../mem/readonly.js';
-import { type Extension, Facet } from '../state/extension.js';
+import type { Facet } from '../state/extension.js';
 import type { EditorView } from '../view/editor-view.js';
-import type { FrameInfo } from './frame-info.js';
+import type { GpuDevice } from './device.js';
+import type { FrameData, FrameInfo } from './frame-info.js';
+import type { Surface } from './surface.js';
 
 // GPU extension point (plan §7.5): plugin render passes inside the scene and full-screen
-// post-processing over it. Passes are contributed through the `renderPass` facet, so a Compartment
-// turns them on and off; the frame graph (graph.ts) runs them.
+// post-processing over it. The pass types live here; the `renderPass` facet, `fullscreenPass` and
+// the frame graph that runs them are in the `glyphpad/gpu` subpath, which installs itself into the
+// core when it loads, so editors without passes don't pay for the graph.
 
 export type PassStage = 'scene:afterBackground' | 'scene:afterText' | 'scene:overlay' | 'post';
 
@@ -120,107 +124,25 @@ export interface RenderPassSpec {
   dispose?(ctx: PassContext): void;
 }
 
-/** Plugin render passes (plan §7.5.2). `renderPass.of(spec)` is an extension. */
-export const renderPass: Facet<RenderPassSpec> = Facet.define<RenderPassSpec>({ name: 'renderPass' });
+export const STAGE_SCENE_BG = 0;
+export const STAGE_SCENE_TEXT = 1;
+export const STAGE_SCENE_OVERLAY = 2;
+export const STAGE_POST = 3;
 
-export type PassUniforms = Readonly<Record<string, Float32Array | Int32Array>>;
-
-export interface FullscreenPassSpec<U extends PassUniforms> {
-  readonly id: string;
-  readonly stage?: PassStage;
-  readonly order?: number;
-  readonly region?: 'text' | 'all';
-  readonly includeChrome?: boolean;
-  /**
-   * Fragment shader. `uInput` (texture unit 0), `uScene` (unit 1) and `in vec2 vUV` are provided by
-   * the vertex stage and the helper; `#include <glyphpad/frame>` adds the FrameInfo block.
-   */
-  readonly fragment: string;
-  /** Preallocated uniform values, uploaded after `update` each frame (1–4 components, or arrays of floats). */
-  readonly uniforms?: U;
-  enabled?(frame: FrameInfo, view: EditorView): boolean;
-  update?(frame: FrameInfo, uniforms: U, view: EditorView): void;
-  /** The pass left the configuration, failed, or the view was destroyed. */
-  dispose?(ctx: PassContext): void;
+/** What `glyphpad/gpu` installs: its `renderPass` facet and the frame graph constructor. */
+export interface FrameGraphModule {
+  readonly facet: Facet<RenderPassSpec>;
+  create(device: GpuDevice, surface: Surface, view: EditorView, frame: FrameData): FrameGraph;
 }
 
-const KIND_F = 0;
-const KIND_I = 1;
+let installed: FrameGraphModule | null = null;
 
-/** @cold Per-context state of a full-screen pass. */
-class FullscreenState {
-  program: PassProgram | null = null;
-  readonly locations: (WebGLUniformLocation | null)[] = [];
-  bound = false;
+/** @cold Called once by `glyphpad/gpu` when it loads; not for application code. */
+export function installFrameGraph(module: FrameGraphModule): void {
+  installed = module;
 }
 
-/** @cold A post pass that runs one fragment shader over the output (plan §7.5.2). */
-export function fullscreenPass<U extends PassUniforms>(spec: FullscreenPassSpec<U>): Extension {
-  const uniforms = (spec.uniforms ?? {}) as U;
-  const names = Object.keys(uniforms);
-  const values: (Float32Array | Int32Array)[] = names.map((n) => uniforms[n]!);
-  const kinds = values.map((v) => (v instanceof Int32Array ? KIND_I : KIND_F));
-  const states = new Map<PassContext, FullscreenState>();
-  const update = spec.update;
-  return renderPass.of({
-    id: spec.id,
-    stage: spec.stage ?? 'post',
-    order: spec.order ?? 0,
-    region: spec.region ?? 'all',
-    includeChrome: spec.includeChrome ?? false,
-    enabled: spec.enabled,
-    setup(ctx) {
-      const s = new FullscreenState();
-      s.program = ctx.program(null, spec.fragment);
-      states.set(ctx, s);
-    },
-    render(ctx, frame, io) {
-      const s = states.get(ctx);
-      if (s === undefined || s.program === null || s.program.program === null) return;
-      const gl = ctx.gl;
-      const p = s.program;
-      gl.useProgram(p.program);
-      if (!s.bound) bindUniforms(gl, p, s, names);
-      if (update !== undefined) update(frame, uniforms, ctx.view);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, io.input.texture);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, io.scene.texture);
-      for (let i = 0; i < values.length; i++) setUniform(gl, s.locations[i]!, values[i]!, kinds[i]!);
-      ctx.drawFullscreen();
-    },
-    dispose(ctx) {
-      states.delete(ctx);
-      spec.dispose?.(ctx);
-    },
-  });
-}
-
-/** @cold Resolves locations and sampler units once the program has linked. */
-function bindUniforms(gl: WebGL2RenderingContext, p: PassProgram, s: FullscreenState, names: readonly string[]): void {
-  gl.uniform1i(p.uniform('uInput'), 0);
-  gl.uniform1i(p.uniform('uScene'), 1);
-  s.locations.length = 0;
-  for (const n of names) s.locations.push(p.uniform(n));
-  s.bound = true;
-}
-
-/** @hot */
-function setUniform(gl: WebGL2RenderingContext, loc: WebGLUniformLocation | null, v: Float32Array | Int32Array, kind: number): void {
-  if (loc === null) return;
-  if (kind === KIND_I) {
-    const a = v as Int32Array;
-    if (a.length === 1) gl.uniform1iv(loc, a);
-    else if (a.length === 2) gl.uniform2iv(loc, a);
-    else if (a.length === 3) gl.uniform3iv(loc, a);
-    else if (a.length === 4) gl.uniform4iv(loc, a);
-    else gl.uniform1iv(loc, a);
-    return;
-  }
-  const a = v as Float32Array;
-  if (a.length === 1) gl.uniform1fv(loc, a);
-  else if (a.length === 2) gl.uniform2fv(loc, a);
-  else if (a.length === 3) gl.uniform3fv(loc, a);
-  else if (a.length === 4) gl.uniform4fv(loc, a);
-  else gl.uniform1fv(loc, a);
+/** The installed frame graph module, or null when `glyphpad/gpu` isn't loaded. */
+export function frameGraphModule(): FrameGraphModule | null {
+  return installed;
 }

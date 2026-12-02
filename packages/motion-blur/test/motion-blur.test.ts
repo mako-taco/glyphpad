@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EditorState, type EditorView, type FrameInfo, type PassContext, renderPass } from 'glyphpad';
+import { EditorState, type EditorView, type FrameInfo, type PassContext } from 'glyphpad';
+import { renderPass } from 'glyphpad/gpu';
 import { MOTION_BLUR_ID, motionBlur, motionBlurThreshold } from '../src/index.js';
 
 function spec(options?: Parameters<typeof motionBlur>[0]) {

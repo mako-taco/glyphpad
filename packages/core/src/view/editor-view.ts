@@ -31,8 +31,8 @@ import { LONG_LINE, LongLineCache, resume } from '../layout/long-lines.js';
 import { ROW_DIRTY, ROW_LONG, ROW_TEXEL_DIRTY } from '../layout/row-table.js';
 import { GpuDevice, type GpuDeviceOptions } from '../render/device.js';
 import { FRAME_BG, FRAME_FG, FrameData, type FrameInfo } from '../render/frame-info.js';
-import { FrameGraph } from '../render/graph.js';
-import { renderPass } from '../render/pass.js';
+import type { FrameGraph } from '../gpu/graph.js';
+import { frameGraphModule } from '../render/pass.js';
 import { InstanceStreams, STREAM_CELL, STREAM_FG, STREAM_GLYPH } from '../render/instances.js';
 import { RECT_FLOATS, Surface } from '../render/surface.js';
 import { ChunkedLineTable, type LineColumn } from '../soa/line-table.js';
@@ -1074,10 +1074,12 @@ export class EditorView implements FrameClient, IdleTask {
   /** @cold The configuration changed: the frame graph takes its passes (§7.5.5). */
   private _syncPasses(): void {
     this._passConfig = this.state.config;
-    const specs = this.state.facet(renderPass);
+    const gpu = frameGraphModule();
+    if (gpu === null) return;
+    const specs = this.state.facet(gpu.facet);
     if (specs.length === 0 && this._graph === null) return;
     if (this._graph === null) {
-      this._graph = new FrameGraph(this.device, this.surface, this, this._frame);
+      this._graph = gpu.create(this.device, this.surface, this, this._frame);
       this.surface.graph = this._graph;
       this.stats._graph = this._graph;
       this._prevFrame = -1;

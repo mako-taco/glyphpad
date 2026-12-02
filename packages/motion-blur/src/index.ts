@@ -1,4 +1,5 @@
-import { type EditorView, type Extension, type FrameHold, type FrameInfo, fullscreenPass } from 'glyphpad';
+import type { EditorView, Extension, FrameHold, FrameInfo } from 'glyphpad';
+import { fullscreenPass } from 'glyphpad/gpu';
 
 // Motion blur while scrolling (plan §7.5.7): a box blur along the scroll direction over the text
 // area, as long as the content moved during the frame times `strength` (a shutter fraction). It's

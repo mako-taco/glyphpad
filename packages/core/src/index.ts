@@ -87,13 +87,18 @@ export { GpuDevice, type GpuDeviceOptions } from './render/device.js';
 export { InstanceStreams, MAX_CLASS, MERGE_GAP, MIN_CLASS, STREAM_CELL, STREAM_COUNT, STREAM_FG, STREAM_GLYPH } from './render/instances.js';
 export { Surface } from './render/surface.js';
 
-// GPU extension point (plan §7.5)
+// GPU extension point (plan §7.5): pass types and the hook `glyphpad/gpu` installs itself through.
+// The `renderPass` facet, `fullscreenPass` and the frame graph are in `glyphpad/gpu`.
 export type { FrameInfo } from './render/frame-info.js';
-export { FULLSCREEN_VS, PASS_BUDGET_MS, RELEASE_MS, type PassStat } from './render/graph.js';
+export { FRAME_FLOATS } from './render/frame-info.js';
+export { frameClock } from './frame/clock.js';
 export {
-  fullscreenPass,
-  renderPass,
-  type FullscreenPassSpec,
+  installFrameGraph,
+  STAGE_POST,
+  STAGE_SCENE_BG,
+  STAGE_SCENE_OVERLAY,
+  STAGE_SCENE_TEXT,
+  type FrameGraphModule,
   type PassCaps,
   type PassContext,
   type PassFormat,
@@ -102,11 +107,11 @@ export {
   type PassStage,
   type PassTarget,
   type PassTexture,
-  type PassUniforms,
   type RenderPassSpec,
   type TargetDesc,
   type TextureDesc,
 } from './render/pass.js';
+export type { PassStat } from './gpu/graph.js';
 
 // View (plan §9.5, §9.6)
 export { EditorView, type ContextMenuListener, type EditorViewConfig, type FrameHold, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';

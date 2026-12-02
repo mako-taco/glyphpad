@@ -1,12 +1,13 @@
 // Page side of the browser tests: builds editors on the benchmark bundle in lockstep mode (test
 // clock, injected input, GL spy; benchmark plan §4.6) and answers the runner's queries.
 import * as core from '../../packages/core/dist/index.bench.js';
+import { fullscreenPass, renderPass } from '../../packages/core/dist/gpu.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 
-const { Compartment, EditorView, GpuDevice, bench, fullscreenPass, history, inputHooks, inputIntents, renderPass, SelectionBuilder, codeId, keystroke } = core;
+const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
-const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/motion-blur/dist/index.bench.js'];
+const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/motion-blur/dist/index.bench.js'];
 
 const FAMILY = 'JetBrains Mono Test';
 const clock = bench.useTestClock(document);

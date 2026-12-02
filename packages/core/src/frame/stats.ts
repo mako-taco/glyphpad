@@ -3,7 +3,7 @@
 // counters next to them. Counters are incremented in preallocated slots, so they stay in production
 // builds (MEM-2); everything else in the benchmark hooks is __BENCH__-only.
 
-import type { PassStat } from '../render/graph.js';
+import type { PassStat } from '../gpu/graph.js';
 import { benchState } from './bench-state.js';
 import { frameClock } from './clock.js';
 

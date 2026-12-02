@@ -45,6 +45,14 @@
       "limit": "55 KB"
     },
     {
+      "name": "glyphpad/gpu",
+      "path": "packages/core/dist/gpu.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "6 KB"
+    },
+    {
       "name": "@glyphpad/keys",
       "path": "packages/keys/dist/index.js",
       "limit": "6 KB"

@@ -27,7 +27,12 @@ export default defineConfig({
       },
       {
         define: { __DEV__: 'true', __BENCH__: 'true' },
-        resolve: { alias: { glyphpad: fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)) } },
+        resolve: {
+          alias: [
+            { find: /^glyphpad\/gpu$/, replacement: fileURLToPath(new URL('./packages/core/src/gpu.ts', import.meta.url)) },
+            { find: /^glyphpad$/, replacement: fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)) },
+          ],
+        },
         test: { name: 'motion-blur', include: ['packages/motion-blur/test/**/*.test.ts'] },
       },
       {

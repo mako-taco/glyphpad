@@ -1,8 +1,8 @@
 import type { FrameBudgetGroup } from '../frame/scheduler.js';
 import { C_DRAW_CALLS, C_PROGRAM_SWITCHES } from '../frame/stats.js';
 import { type AtlasFont, GlyphAtlas } from './atlas.js';
-import { type FrameGraph, type SharedProgram, STAGE_SCENE_BG, STAGE_SCENE_OVERLAY, STAGE_SCENE_TEXT } from './graph.js';
-import type { PassCaps } from './pass.js';
+import type { FrameGraph, SharedProgram } from '../gpu/graph.js';
+import { type PassCaps, STAGE_SCENE_BG, STAGE_SCENE_OVERLAY, STAGE_SCENE_TEXT } from './pass.js';
 import { GLYPH_FS, GLYPH_VS, RECT_FS, RECT_VS } from './shaders.js';
 import type { Surface } from './surface.js';
 

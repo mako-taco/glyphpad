@@ -39,17 +39,20 @@ await Promise.all([
 ]);
 
 // Subpath entries (`buildEntries` in package.json) import the main entry as the package itself,
-// so a page that loads both gets one copy of it.
+// so a page that loads both gets one copy of it. Their modules reach the core only through it.
+const mainEntry = resolve(pkgDir, 'src/index.js');
 const external = {
   name: 'main-entry-external',
   setup(b) {
-    b.onResolve({ filter: /^\.\/index\.js$/ }, () => ({ path: pkg.name, external: true }));
+    b.onResolve({ filter: /^\.\.?\/index\.js$/ }, (args) => (resolve(args.resolveDir, args.path) === mainEntry ? { path: pkg.name, external: true } : undefined));
   },
 };
+const benchEntries = pkg.exports?.['.']?.bench !== undefined;
 await Promise.all(
   (pkg.buildEntries ?? []).flatMap((name) => [
     build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.js`), define: { __DEV__: 'false', __BENCH__: 'false' }, minifyWhitespace: true, plugins: [external] }),
     build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.dev.js`), define: { __DEV__: 'true', __BENCH__: 'false' }, plugins: [external] }),
+    ...(benchEntries ? [build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.bench.js`), define: { __DEV__: 'false', __BENCH__: 'true' }, plugins: [external] })] : []),
   ]),
 );
 

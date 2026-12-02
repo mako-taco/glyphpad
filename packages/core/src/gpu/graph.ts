@@ -1,21 +1,28 @@
-import { frameClock } from '../frame/clock.js';
-import { C_DRAW_CALLS, C_GPU_PASS_US, C_PASSES } from '../frame/stats.js';
-import type { EditorView } from '../view/editor-view.js';
-import type { GpuDevice } from './device.js';
-import { FRAME_FLOATS, FRAME_GLSL, type FrameData } from './frame-info.js';
-import type {
-  PassCaps,
-  PassContext,
-  PassFormat,
-  PassIO,
-  PassProgram,
-  PassTarget,
-  PassTexture,
-  RenderPassSpec,
-  TargetDesc,
-  TextureDesc,
-} from './pass.js';
-import type { Surface } from './surface.js';
+import {
+  C_DRAW_CALLS,
+  C_GPU_PASS_US,
+  C_PASSES,
+  type EditorView,
+  FRAME_FLOATS,
+  frameClock,
+  type GpuDevice,
+  type PassCaps,
+  type PassContext,
+  type PassFormat,
+  type PassIO,
+  type PassProgram,
+  type PassTarget,
+  type PassTexture,
+  type RenderPassSpec,
+  type TargetDesc,
+  type TextureDesc,
+  STAGE_POST,
+  STAGE_SCENE_BG,
+  STAGE_SCENE_OVERLAY,
+  STAGE_SCENE_TEXT,
+  type Surface,
+} from '../index.js';
+import type { FrameData } from '../render/frame-info.js';
 
 // Frame graph (plan §7.5.1): runs the plugin passes of one Surface. It exists only while the
 // configuration has a `renderPass`; with none, or none enabled, the Device draws straight to the
@@ -23,10 +30,6 @@ import type { Surface } from './surface.js';
 // through pooled targets, the last writing to the canvas; scrollbars are drawn afterwards. The
 // lists of active passes are rebuilt only when the set of enabled passes changes.
 
-export const STAGE_SCENE_BG = 0;
-export const STAGE_SCENE_TEXT = 1;
-export const STAGE_SCENE_OVERLAY = 2;
-export const STAGE_POST = 3;
 const STAGES: Readonly<Record<string, number>> = {
   'scene:afterBackground': STAGE_SCENE_BG,
   'scene:afterText': STAGE_SCENE_TEXT,
@@ -45,6 +48,30 @@ const OVER_FRAMES = 30;
 export const RELEASE_MS = 2000;
 const LOSSES_TO_DISABLE = 3;
 const QUERIES = 4;
+
+/** The `GlyphpadFrame` block, inserted by `#include <glyphpad/frame>` (binding point 0); offsets in render/frame-info.ts. */
+export const FRAME_GLSL = `layout(std140) uniform GlyphpadFrame {
+  vec4 themeBackground;
+  vec4 themeForeground;
+  vec4 textRect;
+  vec2 viewport;
+  vec2 viewportDevice;
+  vec2 scroll;
+  vec2 scrollDelta;
+  vec2 scrollVelocity;
+  vec2 cellSize;
+  vec2 mainCursor;
+  vec2 surfaceOrigin;
+  float time;
+  float deltaTime;
+  float frameIndex;
+  float dpr;
+  float lineHeight;
+  float focused;
+  float reducedMotion;
+  float quality;
+} frame;
+`;
 
 export const FULLSCREEN_VS = `#version 300 es
 out vec2 vUV;
