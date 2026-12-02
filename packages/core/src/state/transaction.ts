@@ -1,78 +1,47 @@
 import { TextBuffer } from '../text/piece-tree.js';
 import { ChangeSet, type ChangeSpec } from './change-set.js';
+import { Annotation, AnnotationType, StateEffect } from './effect.js';
+import {
+  compartmentEffect,
+  computeSlot,
+  Configuration,
+  Facet,
+  SLOT_COMPUTING,
+  SLOT_RESOLVED,
+  type Compartment,
+  type Extension,
+  type StateField,
+} from './extension.js';
 import { SelectionSet } from './selection.js';
 
-// Transactions and the immutable editor state (plan §4.2). M1 scope: document, selection,
-// annotations and effects. Facets, state fields, compartments and history build on this.
+export { Annotation, AnnotationType, StateEffect, StateEffectType } from './effect.js';
 
-export class AnnotationType<T> {
-  private constructor(readonly name: string) {}
-  static define<T>(name = 'annotation'): AnnotationType<T> {
-    return new AnnotationType<T>(name);
-  }
-  of(value: T): Annotation<T> {
-    return new Annotation(this, value);
-  }
-}
-
-export class Annotation<T> {
-  constructor(
-    readonly type: AnnotationType<T>,
-    readonly value: T,
-  ) {}
-}
-
-export class StateEffectType<T> {
-  private constructor(
-    readonly name: string,
-    private readonly _map: ((value: T, changes: ChangeSet) => T | undefined) | undefined,
-  ) {}
-  static define<T>(spec: { name?: string; map?: (value: T, changes: ChangeSet) => T | undefined } = {}): StateEffectType<T> {
-    return new StateEffectType<T>(spec.name ?? 'effect', spec.map);
-  }
-  of(value: T): StateEffect<T> {
-    return new StateEffect(this, value);
-  }
-  /** @internal */
-  mapValue(value: T, changes: ChangeSet): T | undefined {
-    return this._map ? this._map(value, changes) : value;
-  }
-}
-
-export class StateEffect<T> {
-  constructor(
-    readonly type: StateEffectType<T>,
-    readonly value: T,
-  ) {}
-  is<U>(type: StateEffectType<U>): this is StateEffect<U> {
-    return (this.type as unknown) === type;
-  }
-  /** Maps the effect through changes; undefined when the effect no longer applies. */
-  map(changes: ChangeSet): StateEffect<T> | undefined {
-    const v = this.type.mapValue(this.value, changes);
-    return v === undefined ? undefined : v === this.value ? this : new StateEffect(this.type, v);
-  }
-}
+// Transactions and the immutable editor state (plan §4.2), configured by extensions (§8.1).
 
 export interface TransactionSpec {
   readonly changes?: ChangeSpec | readonly ChangeSpec[] | ChangeSet;
   /** Selection after the transaction, in new-document coordinates. Defaults to the mapped selection. */
   readonly selection?: SelectionSet | { readonly anchor: number; readonly head?: number };
-  // eslint-disable-next-line typescript/no-explicit-any -- effect types are invariant in T
+  // oxlint-disable-next-line typescript/no-explicit-any -- effect types are invariant in T
   readonly effects?: StateEffect<any> | readonly StateEffect<any>[];
   readonly annotations?: Annotation<unknown> | readonly Annotation<unknown>[];
   /** Shorthand for the `Transaction.userEvent` annotation, e.g. 'input.type' or 'delete.backward'. */
   readonly userEvent?: string;
   readonly scrollIntoView?: boolean;
+  /** Timestamp in ms (history grouping). Defaults to `Date.now()`; views pass their frame clock. */
+  readonly time?: number;
 }
 
 export class Transaction {
   /** userEvent annotation: 'input.type', 'delete.backward', 'paste', 'select.pointer', 'command.<id>', … */
   static readonly userEvent = AnnotationType.define<string>('userEvent');
-  /** Forces an undo-group boundary (plan §4.4). */
+  /** Forces an undo-group boundary before and after this transaction (plan §4.4). */
   static readonly isolateHistory = AnnotationType.define<boolean>('isolateHistory');
+  /** `false` keeps the transaction out of the undo history. */
+  static readonly addToHistory = AnnotationType.define<boolean>('addToHistory');
 
-  private _state: EditorState | null = null;
+  /** @internal */
+  _state: EditorState | null = null;
 
   /** @internal */
   constructor(
@@ -83,6 +52,7 @@ export class Transaction {
     readonly annotations: readonly Annotation<unknown>[],
     readonly scrollIntoView: boolean,
     readonly selectionSet: boolean,
+    readonly time: number,
   ) {}
 
   get docChanged(): boolean {
@@ -98,9 +68,18 @@ export class Transaction {
   get state(): EditorState {
     if (!this._state) {
       const doc = this.changes.empty ? this.startState.doc : this.changes.apply(this.startState.doc);
-      this._state = EditorState._create(doc, this.selection);
+      EditorState._fromTransaction(this, doc);
     }
-    return this._state;
+    return this._state!;
+  }
+
+  /** True when an effect changes the configuration. */
+  get reconfigured(): boolean {
+    for (let i = 0; i < this.effects.length; i++) {
+      const e = this.effects[i]!;
+      if (e.is(compartmentEffect) || e.is(StateEffect.reconfigure) || e.is(StateEffect.appendConfig)) return true;
+    }
+    return false;
   }
 
   annotation<T>(type: AnnotationType<T>): T | undefined {
@@ -121,24 +100,106 @@ export class Transaction {
 export interface EditorStateConfig {
   readonly doc?: string | TextBuffer;
   readonly selection?: SelectionSet | { readonly anchor: number; readonly head?: number };
+  readonly extensions?: Extension;
 }
 
+const firstOr =
+  <T>(fallback: T) =>
+  (values: readonly T[]): T =>
+    values.length > 0 ? values[0]! : fallback;
+
 export class EditorState {
+  /** Columns per tab stop. Default 4. */
+  static readonly tabSize = Facet.define<number, number>({ combine: firstOr(4), name: 'tabSize' });
+  /** One level of indentation. Default four spaces. */
+  static readonly indentUnit = Facet.define<string, string>({ combine: firstOr('    '), name: 'indentUnit' });
+  /** Editing commands return false when true. Default false. */
+  static readonly readOnly = Facet.define<boolean, boolean>({ combine: firstOr(false), name: 'readOnly' });
+  /** Extra characters that count as word characters, beyond letters, digits and `_`. */
+  static readonly wordChars = Facet.define<string, string>({ combine: (v) => v.join(''), name: 'wordChars' });
+
+  /** @internal */
+  readonly _values: unknown[];
+  /** @internal */
+  readonly _status: Uint8Array;
+  /** @internal Set while the state is being derived from a transaction. */
+  _tr: Transaction | null;
+
   private constructor(
+    readonly config: Configuration,
     readonly doc: TextBuffer,
     readonly selection: SelectionSet,
-  ) {}
+    tr: Transaction | null,
+  ) {
+    const n = config.slots.length;
+    // mem-allow: one array per state, sized by the dynamic slot count
+    this._values = n > 0 ? Array.from<unknown>({ length: n }) : EMPTY_VALUES;
+    this._status = n > 0 ? new Uint8Array(n) : EMPTY_STATUS;
+    this._tr = tr;
+  }
 
   static create(config: EditorStateConfig = {}): EditorState {
     const doc = config.doc instanceof TextBuffer ? config.doc : TextBuffer.of(config.doc ?? '');
     const selection = toSelection(config.selection) ?? SelectionSet.cursor(0);
     checkSelection(selection, doc.length);
-    return new EditorState(doc, selection);
+    const conf = Configuration.resolve(config.extensions ?? [], new Map(), null);
+    const state = new EditorState(conf, doc, selection, null);
+    state._resolveAll();
+    return state;
   }
 
   /** @internal */
-  static _create(doc: TextBuffer, selection: SelectionSet): EditorState {
-    return new EditorState(doc, selection);
+  static _fromTransaction(tr: Transaction, doc: TextBuffer): EditorState {
+    const start = tr.startState;
+    let config = start.config;
+    if (tr.reconfigured) {
+      let base = config.base;
+      let compartments: Map<Compartment, Extension> | null = null;
+      for (const e of tr.effects) {
+        if (e.is(compartmentEffect)) {
+          compartments ??= new Map(config.compartments);
+          compartments.set(e.value.compartment, e.value.extension);
+        } else if (e.is(StateEffect.reconfigure)) {
+          base = e.value;
+        } else if (e.is(StateEffect.appendConfig)) {
+          base = [base, e.value];
+        }
+      }
+      config = Configuration.resolve(base, compartments ?? config.compartments, start);
+    }
+    const state = new EditorState(config, doc, tr.selection, tr);
+    tr._state = state;
+    state._resolveAll();
+    return state;
+  }
+
+  /** The output of a facet (its default when nothing provides it). @hot */
+  // oxlint-disable-next-line typescript/no-explicit-any -- the input type doesn't matter to readers
+  facet<Output>(facet: Facet<any, Output>): Output {
+    const addr = this.config.addrOf(facet.id);
+    if (addr === -1) return facet.default;
+    if (addr < -1) return this.config.staticValues[-(addr + 2)] as Output;
+    return this._ensure(addr) as Output;
+  }
+
+  /** A field's value. Throws when the field isn't configured, unless `require` is false. @hot */
+  field<T>(field: StateField<T>): T;
+  field<T>(field: StateField<T>, require: false): T | undefined;
+  field<T>(field: StateField<T>, require = true): T | undefined {
+    const addr = this.config.addrOf(field.id);
+    if (addr < 0) {
+      if (require) throw new RangeError(`state field ${field.name} is not in the configuration`);
+      return undefined;
+    }
+    return this._ensure(addr) as T;
+  }
+
+  get tabSize(): number {
+    return this.facet(EditorState.tabSize);
+  }
+
+  get readOnly(): boolean {
+    return this.facet(EditorState.readOnly);
   }
 
   sliceDoc(from = 0, to: number = this.doc.length): string {
@@ -172,9 +233,31 @@ export class EditorState {
         : [spec.annotations as Annotation<unknown>]
       : [];
     if (spec.userEvent) annotations.push(Transaction.userEvent.of(spec.userEvent));
-    return new Transaction(this, changes, selection, effects, annotations, !!spec.scrollIntoView, explicit !== null);
+    const time = spec.time ?? Date.now();
+    return new Transaction(this, changes, selection, effects, annotations, !!spec.scrollIntoView, explicit !== null, time);
+  }
+
+  /** @internal */
+  _ensure(addr: number): unknown {
+    const status = this._status[addr]!;
+    if (status & SLOT_RESOLVED) return this._values[addr];
+    if (status & SLOT_COMPUTING) throw new Error('cyclic dependency between facets and/or state fields');
+    this._status[addr] = status | SLOT_COMPUTING;
+    const value = computeSlot(this, addr, this._tr);
+    this._values[addr] = value;
+    this._status[addr] = (this._status[addr]! & ~SLOT_COMPUTING) | SLOT_RESOLVED;
+    return value;
+  }
+
+  /** Resolves every slot, then drops the transaction so states don't retain their history. */
+  private _resolveAll(): void {
+    for (let i = 0; i < this._values.length; i++) this._ensure(i);
+    this._tr = null;
   }
 }
+
+const EMPTY_VALUES: unknown[] = [];
+const EMPTY_STATUS = new Uint8Array(0);
 
 function toSelection(sel: TransactionSpec['selection']): SelectionSet | null {
   if (!sel) return null;

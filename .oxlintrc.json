@@ -65,7 +65,23 @@
         "mem/no-hot-alloc": "off",
         "mem/no-cold-api-in-hot": "off",
         "vitest/no-conditional-expect": "off",
-        "vitest/require-to-throw-message": "off"
+        "vitest/require-to-throw-message": "off",
+        "vitest/expect-expect": [
+          "error",
+          {
+            "assertFunctionNames": [
+              "expect",
+              "fx",
+              "fc.assert"
+            ]
+          }
+        ],
+        "vitest/valid-expect": [
+          "error",
+          {
+            "maxArgs": 2
+          }
+        ]
       }
     }
   ]

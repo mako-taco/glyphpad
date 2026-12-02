@@ -2,7 +2,8 @@ import type { ReadonlyInt32Array, ReadonlyUint32Array } from '../mem/readonly.js
 import type { ChangeSet } from './change-set.js';
 
 // SelectionSet (plan §3.2, §4.3): struct-of-arrays ranges, frozen and copy-on-write per transaction.
-// Ranges are sorted by `from` and merged when they overlap or touch. goalCol is a visual cell column
+// Ranges are sorted by `from` and merged when they overlap, or touch with one of them empty
+// (adjacent non-empty ranges stay separate, as Select All Occurrences of `a.a.` needs). goalCol is a visual cell column
 // for vertical motion; -1 means none.
 
 /**
@@ -216,7 +217,7 @@ let sortKeys: Float64Array = new Float64Array(0);
 let sortOrder: Uint32Array = new Uint32Array(0);
 const byKey = (x: number, y: number) => sortKeys[x]! - sortKeys[y]! || x - y;
 
-/** Sorts by from and merges overlapping or touching ranges. Takes ownership of a/h/g. */
+/** Sorts by from and merges overlapping ranges (touching ones when either is empty). Takes ownership of a/h/g. */
 function normalize(a: Uint32Array, h: Uint32Array, g: Int32Array, n: number, main: number): SelectionSet {
   let sorted = true;
   for (let i = 1; i < n && sorted; i++) {
@@ -260,7 +261,8 @@ function normalize(a: Uint32Array, h: Uint32Array, g: Int32Array, n: number, mai
       const pFrom = pa < ph ? pa : ph;
       const pTo = pa > ph ? pa : ph;
       const from = ai < hi ? ai : hi;
-      if (from <= pTo) {
+      // Overlapping ranges merge; touching ones merge only when one is a cursor (like CM6/VS Code).
+      if (from < pTo || (from === pTo && (ai === hi || pa === ph))) {
         const to = Math.max(pTo, ai > hi ? ai : hi);
         const backward = ph < pa;
         a[w - 1] = backward ? to : pFrom;

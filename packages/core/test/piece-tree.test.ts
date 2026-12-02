@@ -79,6 +79,28 @@ describe('TextBuffer (piece tree)', () => {
     expect(b.lineCount).toBe(52);
   });
 
+  it('shrinks one piece for deletions at its start or end (backspace / forward delete)', () => {
+    let model = 'a\nbc\nd\nef';
+    let b = TextBuffer.of(model).replace(4, 4, 'X\nY\nZ');
+    model = 'a\nbcX\nY\nZ\nd\nef';
+    const pieces = b.pieceCount;
+    for (const [from, to] of [
+      [8, 9],
+      [6, 8],
+      [4, 5],
+      [0, 2],
+      [b.length - 3, b.length - 2],
+    ] as const) {
+      const len = model.length;
+      const f = Math.min(from, len - 1);
+      const t = Math.min(to, len);
+      b = b.replace(f, t, '');
+      model = model.slice(0, f) + model.slice(t);
+      checkAgainst(b, model);
+    }
+    expect(b.pieceCount).toBeLessThanOrEqual(pieces);
+  });
+
   it('handles documents and inserts larger than one chunk', () => {
     const big = 'line\n'.repeat((CHUNK_SIZE * 3) / 5 + 7);
     const b = TextBuffer.of(big);

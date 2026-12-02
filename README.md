@@ -1,6 +1,6 @@
 # glyphpad
 
-A framework-agnostic TypeScript library for high-performance code editing, rendered on a WebGL2 canvas over a fixed-width monospace grid. Pre-alpha: milestones M0 (foundations and spikes) and M1 (model and data containers) are in progress.
+A framework-agnostic TypeScript library for high-performance code editing, rendered on a WebGL2 canvas over a fixed-width monospace grid. Pre-alpha: milestones M0 (foundations and spikes), M1 (model and data containers) and M1b (extensions, history and headless commands) are in progress.
 
 ## Layout
 
@@ -10,7 +10,7 @@ A framework-agnostic TypeScript library for high-performance code editing, rende
 | `packages/keys` | `@glyphpad/keys`: standalone keybinding library (scaffold) |
 | `apps/demo` | Demo editor (scaffold until M4) |
 | `tools/lint-plugin-glyphpad-mem` | `mem/*` lint rules for the memory discipline (ESLint plugin API, run by oxlint) |
-| `spikes` | M0 benchmarks and browser spikes |
+| `spikes` | M0/M1b benchmarks and browser spikes |
 
 ## Development
 
@@ -24,7 +24,7 @@ pnpm check:prod-bundle
 pnpm size
 ```
 
-### M0 spikes
+### Spikes
 
 Each spike writes `spikes/<name>/out/results.json`.
 
@@ -32,6 +32,7 @@ Each spike writes `spikes/<name>/out/results.json`.
 pnpm spike:d1        # piece tree vs CodeMirror 6 Text at 10 MB and 100 MB
 pnpm spike:soa       # chunked line table at 10M lines, RangeSet mapping, 10k-cursor transaction
 pnpm spike:d16       # skeleton frame loop: per-stage timings, per-frame counters, steady-state allocation
+pnpm spike:m1b       # per-keystroke time and allocation of history and commands on a 1M-line doc
 pnpm spike:browser   # WebGL2 smoke, atlas vs DOM text (PNG comparisons), scroll limits, CDP IME
 ```
 

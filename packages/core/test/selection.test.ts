@@ -7,14 +7,14 @@ interface R {
   head: number;
 }
 
-/** Reference normalization: sort by from, merge overlapping or touching ranges. */
+/** Reference normalization: sort by from, merge overlapping ranges, and touching ones when either is a cursor. */
 function naiveNormalize(ranges: R[], main: number): { ranges: R[]; main: number } {
   const tagged = ranges.map((r, i) => ({ ...r, i, from: Math.min(r.anchor, r.head), to: Math.max(r.anchor, r.head) }));
   tagged.sort((a, b) => a.from - b.from || a.i - b.i);
   const out: (R & { from: number; to: number; isMain: boolean })[] = [];
   for (const t of tagged) {
     const prev = out[out.length - 1];
-    if (prev && t.from <= prev.to) {
+    if (prev && (t.from < prev.to || (t.from === prev.to && (t.anchor === t.head || prev.anchor === prev.head)))) {
       const to = Math.max(prev.to, t.to);
       const backward = prev.head < prev.anchor;
       prev.anchor = backward ? to : prev.from;
@@ -97,7 +97,10 @@ describe('SelectionSet', () => {
         const ref = naiveNormalize(ranges, main);
         expect(s.ranges).toEqual(ref.ranges);
         expect(s.main).toBe(ref.main);
-        for (let i = 1; i < s.count; i++) expect(s.from(i)).toBeGreaterThan(s.to(i - 1));
+        for (let i = 1; i < s.count; i++) {
+          if (s.isEmpty(i) || s.isEmpty(i - 1)) expect(s.from(i)).toBeGreaterThan(s.to(i - 1));
+          else expect(s.from(i)).toBeGreaterThanOrEqual(s.to(i - 1));
+        }
       }),
       { numRuns: 500 },
     );

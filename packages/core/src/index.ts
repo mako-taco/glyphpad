@@ -28,16 +28,40 @@ export { CHUNK_SIZE, TextBuffer, type ChunkVisitor, type Line } from './text/pie
 // State
 export { ChangeSet, ChangeSetBuilder, type ChangeSpec, type ChangeVisitor } from './state/change-set.js';
 export { SelectionBuilder, SelectionSet, type SelectionAccessor, type SelectionRange } from './state/selection.js';
+export { Annotation, AnnotationType, StateEffect, StateEffectType } from './state/effect.js';
 export {
-  Annotation,
-  AnnotationType,
-  EditorState,
-  StateEffect,
-  StateEffectType,
-  Transaction,
-  type EditorStateConfig,
-  type TransactionSpec,
-} from './state/transaction.js';
+  Compartment,
+  Configuration,
+  Facet,
+  Prec,
+  StateField,
+  type CompartmentReconfiguration,
+  type Extension,
+  type FacetConfig,
+  type Slot,
+  type StateFieldConfig,
+} from './state/extension.js';
+export { EditorState, Transaction, type EditorStateConfig, type TransactionSpec } from './state/transaction.js';
+
+// Commands (headless)
+export { commands, type AnyStateCommand, type CommandCategory, type CommandInfo, type CommandTarget, type StateCommand } from './commands/command.js';
+export * from './commands/editing.js';
+export {
+  history,
+  HistoryGroup,
+  redo,
+  redoDepth,
+  redoSelection,
+  redoSelectionDepth,
+  undo,
+  undoDepth,
+  undoSelection,
+  undoSelectionDepth,
+  type HistoryConfig,
+} from './commands/history.js';
+export { builtinCommands, getCommand, isCommandEnabled, listCommands, runCommand } from './commands/registry.js';
+export * from './commands/selection.js';
+export { columnAt, posAtColumn } from './commands/text.js';
 
 // Struct-of-arrays containers
 export { Interner, ScopeTable, StyleTable, parseColor, STYLE_BOLD, STYLE_ITALIC, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE, type StyleSpec } from './soa/intern.js';

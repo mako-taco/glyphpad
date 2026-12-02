@@ -371,6 +371,26 @@ export class TextBuffer {
       }
     }
 
+    // Backspace / forward-delete fast path: a deletion inside one piece that touches its end or
+    // start shrinks that piece with one path copy.
+    if (insert.length === 0) {
+      const p = pieceSpanning(this._root, from, to);
+      if (p) {
+        const a = from - spanStart;
+        const b = to - spanStart;
+        const nl = store.newlines[p.chunk]!.data;
+        const nlEnd = p.nlStart + p.lf;
+        if (b === p.length && a > 0) {
+          const lf = lowerBound(nl, p.start + a, p.nlStart, nlEnd) - p.nlStart;
+          return new TextBuffer(store, reshapeAt(this._root!, from, p.start, a, p.nlStart, lf), this.eol);
+        }
+        if (a === 0 && b < p.length) {
+          const nlStart = lowerBound(nl, p.start + b, p.nlStart, nlEnd);
+          return new TextBuffer(store, reshapeAt(this._root!, from, p.start + b, p.length - b, nlStart, nlEnd - nlStart), this.eol);
+        }
+      }
+    }
+
     split(store, this._root, to);
     let left = splitL;
     const right = splitR;
@@ -515,6 +535,34 @@ function pieceEndingAt(n: Tree, pos: number): PieceNode | null {
     }
   }
   return null;
+}
+
+let spanStart = 0;
+
+/** The piece containing all of [from, to) (from < to), with its document offset in spanStart; else null. */
+function pieceSpanning(n: Tree, from: number, to: number): PieceNode | null {
+  let base = 0;
+  while (n) {
+    const s = base + sizeOf(n.left);
+    const e = s + n.length;
+    if (to <= s) n = n.left;
+    else if (from >= e) {
+      base = e;
+      n = n.right;
+    } else if (from >= s && to <= e) {
+      spanStart = s;
+      return n;
+    } else return null;
+  }
+  return null;
+}
+
+/** Path copy that gives the piece containing offset `pos` new chunk coordinates (same chunk). */
+function reshapeAt(n: PieceNode, pos: number, start: number, length: number, nlStart: number, lf: number): PieceNode {
+  const ls = sizeOf(n.left);
+  if (pos < ls) return mk(n, reshapeAt(n.left!, pos, start, length, nlStart, lf), n.right);
+  if (pos < ls + n.length) return new PieceNode(n.chunk, start, length, nlStart, lf, n.left, n.right);
+  return mk(n, n.left, reshapeAt(n.right!, pos - ls - n.length, start, length, nlStart, lf));
 }
 
 /** Path copy that lengthens the piece ending at `pos` by `len` characters and `lf` line feeds. */

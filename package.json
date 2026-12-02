@@ -18,6 +18,7 @@
     "spike:d1": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d1-text-buffer/bench.ts",
     "spike:d16": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d16-frame-loop/bench.ts",
     "spike:soa": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/soa-containers/bench.ts",
+    "spike:m1b": "pnpm build && node --expose-gc --max-semi-space-size=256 --max-old-space-size=8192 --import tsx spikes/m1b-commands/bench.ts",
     "spike:browser": "tsx spikes/browser/run.ts"
   },
   "devDependencies": {
