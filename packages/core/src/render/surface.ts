@@ -58,7 +58,14 @@ export class Surface {
 
   rects = new Float32Array(16 * RECT_FLOATS);
   rectBits: Uint32Array;
+  /**
+   * Rectangles in draw order: `[0, underRects)` under the text (selection), then `textRects` over
+   * it (caret, composition underline), both clipped to the text area; the rest (scrollbars) last,
+   * over the whole canvas.
+   */
   rectCount = 0;
+  underRects = 0;
+  textRects = 0;
   rectsDirty = true;
   private _rectCapacity = 0;
   /** Set on context restore: the view re-lays-out everything. */
@@ -230,6 +237,15 @@ export class Surface {
     gl.bindTexture(gl.TEXTURE_2D, null);
     this._rowsDirtyFrom = 0x3fffffff;
     this._rowsDirtyTo = 0;
+  }
+
+  /** @hot Points the bound rect VAO at rectangle `first` (WebGL2 has no base-instance draws). */
+  _pointRects(gl: WebGL2RenderingContext, first: number): void {
+    const o = first * RECT_FLOATS * 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._rectBuffer);
+    gl.vertexAttribPointer(0, 4, gl.FLOAT, false, RECT_FLOATS * 4, o);
+    gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, RECT_FLOATS * 4, o + 16);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
   /** @hot Shared 'copy' mode: copies this Surface's region of the shared canvas to its own canvas. */

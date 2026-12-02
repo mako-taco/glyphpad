@@ -13,6 +13,8 @@ export const DIRTY_SIZE = 2;
 export const DIRTY_ALL = 4;
 /** Scrollbar geometry or state changed. */
 export const DIRTY_SCROLLBARS = 8;
+/** Selection, caret (blink) or composition changed: the rectangle layers are rebuilt. */
+export const DIRTY_SELECTION = 16;
 
 export class DirtySet {
   flags = 0;

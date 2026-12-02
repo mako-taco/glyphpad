@@ -76,7 +76,7 @@ export { LONG_LINE, LongLineCache, LongLineIndex } from './layout/long-lines.js'
 export { ROW_DIRTY, ROW_LONG, ROW_TEXEL_DIRTY, RowTable } from './layout/row-table.js';
 
 // Frame loop (plan §3.1)
-export { DIRTY_ALL, DIRTY_SCROLLBARS, DIRTY_SIZE, DIRTY_VIEWPORT, DirtySet, DoubleDirtySet } from './frame/dirty.js';
+export { DIRTY_ALL, DIRTY_SCROLLBARS, DIRTY_SELECTION, DIRTY_SIZE, DIRTY_VIEWPORT, DirtySet, DoubleDirtySet } from './frame/dirty.js';
 export { FrameScheduler, IDLE_SLICE_MS, type FrameBudgetGroup, type FrameClient, type FrameHost, type IdleTask } from './frame/scheduler.js';
 export * from './frame/stats.js';
 
@@ -88,6 +88,33 @@ export { Surface } from './render/surface.js';
 
 // View (plan §9.5, §9.6)
 export { EditorView, type EditorViewConfig, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { CLIPBOARD_MIME, copyLinesPayload, copyPayload, cutSpec, pasteSpec, readPayload, type ClipboardPayload } from './view/clipboard.js';
+export { contextKey, ContextKeys, detectPlatform, type ContextKeyInfo, type ContextKeySpec, type ContextKeyType, type ContextListener, type ContextValue } from './view/context-keys.js';
+export { diffText, type TextDiff } from './view/input.js';
+export {
+  cancelHandlers,
+  codeId,
+  codeName,
+  COMPOSITION_END,
+  COMPOSITION_START,
+  COMPOSITION_UPDATE,
+  defaultInputIntents,
+  eventMods,
+  inputHooks,
+  inputIntents,
+  keyId,
+  keyName,
+  keystroke,
+  MOD_ALT,
+  MOD_CTRL,
+  MOD_META,
+  MOD_SHIFT,
+  nativeSelectionSync,
+  type CompositionInfo,
+  type InputHooks,
+  type KeyInfo,
+} from './view/input-hooks.js';
+export { viewCommands, ViewCommandRegistry, type CommandChangeListener, type ScrollToLineArgs, type TypeArgs } from './view/view-commands.js';
 export { DEFAULT_FAMILY, measureFont, type FontOptions, type GridMetrics } from './view/metrics.js';
 export { DOM_DELTA_LINE, DOM_DELTA_PAGE, DOM_DELTA_PIXEL, easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './view/scroll.js';
 export { darkTheme, lightTheme, type Theme } from './view/theme.js';

@@ -39,6 +39,11 @@ export class Transaction {
   static readonly isolateHistory = AnnotationType.define<boolean>('isolateHistory');
   /** `false` keeps the transaction out of the undo history. */
   static readonly addToHistory = AnnotationType.define<boolean>('addToHistory');
+  /**
+   * An IME composition preview (plan §13.2). History ignores it entirely: the view reverts every
+   * preview before it commits the composed text as one transaction, so stored groups stay valid.
+   */
+  static readonly composition = AnnotationType.define<boolean>('composition');
 
   /** @internal */
   _state: EditorState | null = null;

@@ -1,6 +1,7 @@
 // Demo documents. The large ones are generated on demand.
 
-const SAMPLE = `// glyphpad M2: a WebGL2 grid renderer. Scroll with the wheel or trackpad, or drag the scrollbars.
+const SAMPLE = `// glyphpad M3: a WebGL2 editor core with no keymap. Type, click, drag to select, use an IME,
+// cut, copy, paste and the platform's undo; arrows move natively. Scroll with the wheel or scrollbars.
 import { EditorState } from 'glyphpad';
 
 interface Point {

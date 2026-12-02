@@ -1,4 +1,4 @@
-import { EditorState, EditorView, darkTheme, lightTheme } from '../../../packages/core/src/index.js';
+import { EditorState, EditorView, darkTheme, history, lightTheme } from '../../../packages/core/src/index.js';
 import { longLine, manyLines, sampleDoc } from './docs.js';
 import { MetricsRecorder } from './metrics/recorder.js';
 import type { MetricsExport } from './metrics/schema.js';
@@ -25,7 +25,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)() });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history()] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }
@@ -37,9 +37,17 @@ function theme(): typeof lightTheme {
 }
 
 let view: EditorView | null = null;
+let shownKey = '';
+
+/** Keeps the edited state, so switching documents or font sizes doesn't drop edits. */
+function keepState(): void {
+  if (view && shownKey) cache.set(shownKey, view.state);
+}
 
 function mount(): void {
+  keepState();
   view?.destroy();
+  shownKey = docSel.value;
   view = new EditorView({
     parent: editorEl,
     state: stateFor(docSel.value),
@@ -47,6 +55,8 @@ function mount(): void {
     theme: theme(),
     statsOverlay: statsBox.checked,
   });
+  view.focus();
+  (window as unknown as { view: EditorView | null }).view = view;
 }
 
 async function loadFont(): Promise<void> {
@@ -67,7 +77,10 @@ docSel.addEventListener('change', () => {
   status.textContent = 'Generating…';
   // Let the status paint before a large document is generated.
   setTimeout(() => {
+    keepState();
+    shownKey = docSel.value;
     view?.setState(stateFor(docSel.value));
+    view?.focus();
   }, 16);
 });
 themeSel.addEventListener('change', () => {
@@ -142,7 +155,6 @@ addEventListener('keydown', (e) => {
 
 await loadFont();
 mount();
-(window as unknown as { view: EditorView | null }).view = view;
 (window as unknown as { recorder: MetricsRecorder }).recorder = recorder;
 
 if (params.has('record')) {

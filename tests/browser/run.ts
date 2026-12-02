@@ -198,6 +198,10 @@ const tests: Record<string, () => Promise<void>> = {
     // code (frame/clock.ts), and switching it off midway would deoptimize the frame code.
     await t(ctx, 'setClock', false);
     const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false });
+    // Focused, with a multi-line selection and cursors: the caret blinks (on the frame clock) and
+    // the selection layer is rebuilt every scrolled frame.
+    await t(ctx, 'focus', v);
+    await t(ctx, 'setSel', v, [[100, 5000], [40_000], [400_000]]);
     const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
     // Warm up: the same pattern, so slabs, atlas pages and optimized code exist before measuring.
     await t(ctx, 'scrollLoop', v, 1500, 37);
@@ -367,6 +371,215 @@ const tests: Record<string, () => Promise<void>> = {
     check(failures.length === 0, failures.join('; '));
     check(big.errors.length === 0, big.errors.join('\n'));
     await big.context.close();
+  },
+
+  async typing() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: '', width: 480, height: 200 });
+    check(await t(ctx, 'focus', v), 'focus() did not focus the input element');
+    check((await t(ctx, 'context', v, 'editorFocus')) === true, 'editorFocus not set');
+    const kb = ctx.page.keyboard;
+    await kb.type('hello');
+    await kb.press('Enter');
+    await kb.type('world');
+    await kb.press('Backspace');
+    await kb.press('Backspace');
+    check((await t(ctx, 'text', v)) === 'hello\nwor', `typed ${JSON.stringify(await t(ctx, 'text', v))}`);
+    // Unbound arrows move the textarea caret natively; the editor selection follows.
+    await kb.press('ArrowLeft');
+    await kb.press('ArrowLeft');
+    await kb.type('X');
+    check((await t(ctx, 'text', v)) === 'hello\nwXor', `after ArrowLeft ×2: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await kb.press('ArrowUp');
+    await kb.type('Y');
+    check((await t(ctx, 'text', v)) === 'heYllo\nwXor', `after ArrowUp: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await kb.press('Shift+ArrowLeft');
+    const sel = await t(ctx, 'sel', v);
+    check(sel.ranges[0][0] === 3 && sel.ranges[0][1] === 2, `Shift+ArrowLeft selected ${JSON.stringify(sel)}`);
+    check((await t(ctx, 'context', v, 'hasSelection')) === true, 'hasSelection not set');
+    await kb.press('ArrowRight');
+    // Platform undo and redo arrive as historyUndo / historyRedo and run the editor's history.
+    await kb.press('Control+z');
+    check((await t(ctx, 'text', v)) === 'hello\nwXor', `undo: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await kb.press('Control+z');
+    check((await t(ctx, 'text', v)) === 'hello\nwor', `second undo: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await kb.press('Control+Shift+z');
+    check((await t(ctx, 'text', v)) === 'hello\nwXor', `redo: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    check((await t(ctx, 'context', v, 'canRedo')) === true, 'canRedo not set');
+    // Native up/down keeps its goal column across a short line (the window isn't rewritten).
+    const g = await t(ctx, 'create', { doc: 'abcdef\n\nabcdef', width: 480, height: 200, top: 440 });
+    await t(ctx, 'focus', g);
+    await t(ctx, 'setSel', g, [[12]]);
+    await kb.press('ArrowUp');
+    await kb.press('ArrowUp');
+    check(JSON.stringify((await t(ctx, 'sel', g)).ranges) === '[[4,4]]', `ArrowUp ×2 over an empty line went to ${JSON.stringify(await t(ctx, 'sel', g))}`);
+    // The platform's select-all selects the textarea's window, which means the whole document.
+    const big = await t(ctx, 'create', { doc: lines(50), width: 480, height: 200, top: 220 });
+    await t(ctx, 'focus', big);
+    await t(ctx, 'setSel', big, [[2000]]);
+    await kb.press('Control+a');
+    const all = await t(ctx, 'sel', big);
+    check(all.ranges[0][0] === 0 && all.ranges[0][1] === lines(50).length, `select-all selected ${JSON.stringify(all)}`);
+    // Tab moves focus out (no trap).
+    await kb.press('Tab');
+    check(!(await t(ctx, 'input', big)).focused, 'Tab did not move focus out of the editor');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async ime() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'ab\ncd', width: 480, height: 200, hooks: {} });
+    const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
+    await t(ctx, 'focus', v);
+    await t(ctx, 'setSel', v, [[2]]);
+    await t(ctx, 'hookLog');
+    await cdp.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 });
+    check(await t(ctx, 'composing', v), 'composition did not start');
+    check((await t(ctx, 'context', v, 'composing')) === true, 'composing context key not set');
+    await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 });
+    check((await t(ctx, 'text', v)) === 'abにほ\ncd', `composing text not shown inline: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await t(ctx, 'settle');
+    const err = await golden(ctx, 'ime-composing-dpr1', await shot(ctx, v));
+    check(!err, err);
+    await cdp.send('Input.insertText', { text: '日本' });
+    check(!(await t(ctx, 'composing', v)), 'composition did not end');
+    check((await t(ctx, 'text', v)) === 'ab日本\ncd', `committed ${JSON.stringify(await t(ctx, 'text', v))}`);
+    const log = (await t(ctx, 'hookLog')).filter((e: unknown[]) => e[0] === 'composition');
+    const phases = log.map((e: unknown[]) => e[1]).join(',');
+    check(phases === '0,1,1,1,2', `composition hook phases ${phases}`);
+    check(log[2][2] === 'にほ' && log[2][3] === 2 && log[2][4] === 4, `composition update info ${JSON.stringify(log[2])}`);
+    check(log[4][2] === '日本', `composition end data ${JSON.stringify(log[4])}`);
+    // One undo removes the whole composition; previews never reached the history.
+    await ctx.page.keyboard.press('Control+z');
+    check((await t(ctx, 'text', v)) === 'ab\ncd', `undo after IME: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    // With several cursors the composed text is replicated to each.
+    await t(ctx, 'setSel', v, [[1], [4]]);
+    await cdp.send('Input.imeSetComposition', { text: 'k', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.imeSetComposition', { text: 'か', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.insertText', { text: 'か' });
+    check((await t(ctx, 'text', v)) === 'aかb\ncかd', `multi-cursor IME: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    const sel = await t(ctx, 'sel', v);
+    check(JSON.stringify(sel.ranges) === '[[2,2],[6,6]]', `cursors after multi-cursor IME ${JSON.stringify(sel)}`);
+    await ctx.page.keyboard.press('Control+z');
+    check((await t(ctx, 'text', v)) === 'ab\ncd', `undo after multi-cursor IME: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    // A composition replacing a selection.
+    await t(ctx, 'setSel', v, [[0, 2]]);
+    await cdp.send('Input.imeSetComposition', { text: 'x', selectionStart: 1, selectionEnd: 1 });
+    await cdp.send('Input.insertText', { text: 'xyz' });
+    check((await t(ctx, 'text', v)) === 'xyz\ncd', `IME over a selection: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async inputHooks() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: '', width: 480, height: 200, hooks: { consumeCode: 'KeyQ', consumeIntent: 'insertLineBreak' } });
+    await t(ctx, 'focus', v);
+    const kb = ctx.page.keyboard;
+    await kb.type('aqb');
+    await kb.press('Enter');
+    check((await t(ctx, 'text', v)) === 'ab', `hooks didn't consume q and Enter: ${JSON.stringify(await t(ctx, 'text', v))}`);
+    const log = await t(ctx, 'hookLog');
+    const downs = log.filter((e: unknown[]) => e[0] === 'keydown');
+    check(downs.length === 4 && downs.every((e: unknown[]) => e[2] === true && e[3] === false), `keydown hook calls ${JSON.stringify(downs)}`);
+    check(log.some((e: unknown[]) => e[0] === 'keyup' && e[1] === 'KeyB'), 'keyup hook not called');
+    const intents = log.filter((e: unknown[]) => e[0] === 'beforeinput').map((e: unknown[]) => e[1]);
+    check(intents.join(',') === 'insertText,insertText,insertLineBreak', `beforeinput intents ${intents.join(',')}`);
+    check(log[0][0] === 'focus', `focus hook not called first: ${JSON.stringify(log[0])}`);
+    await t(ctx, 'blur', v);
+    check((await t(ctx, 'hookLog')).some((e: unknown[]) => e[0] === 'blur'), 'blur hook not called');
+    check((await t(ctx, 'context', v, 'editorFocus')) === false, 'editorFocus still set after blur');
+    // A disabled intent does nothing and leaves the textarea alone.
+    const w = await t(ctx, 'create', { doc: 'abc', width: 480, height: 200, top: 220, intents: { deleteContentBackward: null } });
+    await t(ctx, 'focus', w);
+    await t(ctx, 'setSel', w, [[3]]);
+    await kb.press('Backspace');
+    check((await t(ctx, 'text', w)) === 'abc', 'disabled deleteContentBackward still deleted');
+    check((await t(ctx, 'input', w)).value === 'abc', 'disabled intent edited the textarea');
+    await kb.press('Delete');
+    check((await t(ctx, 'text', w)) === 'abc', 'Delete at the end changed the document');
+    // Commands through view.exec, including view-level ones.
+    const x = await t(ctx, 'create', { doc: lines(300), width: 480, height: 200, top: 440 });
+    check(await t(ctx, 'exec', x, 'editor.scrollPageDown'), 'scrollPageDown returned false');
+    const info = await t(ctx, 'info', x);
+    check(info.scrollTop > 0, 'scrollPageDown did not scroll');
+    check(await t(ctx, 'exec', x, 'editor.cursorPageDown'), 'cursorPageDown returned false');
+    check((await t(ctx, 'sel', x)).ranges[0][1] > 0, 'cursorPageDown did not move the cursor');
+    await t(ctx, 'setSel', x, [[0], [100]]);
+    check(await t(ctx, 'exec', x, 'editor.cancel'), 'cancel returned false with two cursors');
+    check((await t(ctx, 'sel', x)).ranges.length === 1, 'cancel did not drop the secondary cursor');
+    check(!(await t(ctx, 'exec', x, 'editor.cancel')), 'cancel applied with nothing to cancel');
+    check(await t(ctx, 'exec', x, 'editor.scrollToLine', { line: 250, align: 'top' }), 'scrollToLine returned false');
+    check(Math.abs((await t(ctx, 'info', x)).scrollTop - 250 * (info.lineH / info.dpr)) < 1, 'scrollToLine top misplaced');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async clipboard() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'one two\nthree', width: 480, height: 200 });
+    await t(ctx, 'focus', v);
+    await t(ctx, 'setSel', v, [[0, 3], [4, 7]]);
+    const c = await t(ctx, 'copy', v);
+    check(c.prevented && c.plain === 'one\ntwo', `copy wrote ${JSON.stringify(c)}`);
+    const cut = await t(ctx, 'copy', v, true);
+    check((await t(ctx, 'text', v)) === ' \nthree', `cut left ${JSON.stringify(await t(ctx, 'text', v))}`);
+    // Pasting the private payload back distributes the ranges over the two cursors.
+    await t(ctx, 'paste', v, cut.plain, cut.payload);
+    check((await t(ctx, 'text', v)) === 'one two\nthree', `paste back gave ${JSON.stringify(await t(ctx, 'text', v))}`);
+    // Line-wise: copy with an empty selection takes the line; paste puts it above the cursor line.
+    await t(ctx, 'setSel', v, [[10]]);
+    const line = await t(ctx, 'copy', v);
+    check(line.plain === 'three\n', `line-wise copy wrote ${JSON.stringify(line.plain)}`);
+    await t(ctx, 'paste', v, line.plain, line.payload);
+    check((await t(ctx, 'text', v)) === 'one two\nthree\nthree', `line-wise paste gave ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await t(ctx, 'paste', v, 'X\r\nY');
+    check((await t(ctx, 'text', v)) === 'one two\nthree\nthX\nYree', `plain paste gave ${JSON.stringify(await t(ctx, 'text', v))}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async pointer() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220 });
+    const at = await t(ctx, 'pagePos', v, 5);
+    await ctx.page.mouse.click(at.x, at.y);
+    check((await t(ctx, 'input', v)).focused, 'click did not focus the editor');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[5,5]]', `click put the cursor at ${JSON.stringify(await t(ctx, 'sel', v))}`);
+    const to = await t(ctx, 'pagePos', v, 25);
+    await ctx.page.keyboard.down('Shift');
+    await ctx.page.mouse.click(to.x, to.y);
+    await ctx.page.keyboard.up('Shift');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[5,25]]', `shift-click selected ${JSON.stringify(await t(ctx, 'sel', v))}`);
+    const a = await t(ctx, 'pagePos', v, 2);
+    const b = await t(ctx, 'pagePos', v, 40);
+    await ctx.page.mouse.move(a.x, a.y);
+    await ctx.page.mouse.down();
+    await ctx.page.mouse.move(b.x, b.y, { steps: 4 });
+    await ctx.page.mouse.up();
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[2,40]]', `drag selected ${JSON.stringify(await t(ctx, 'sel', v))}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async caretSelection() {
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220 });
+      await t(ctx, 'focus', v);
+      // A range over two lines (with the line break) and a second cursor.
+      await t(ctx, 'setSel', v, [[4, 26], [70]], 0);
+      const err = await golden(ctx, `caret-selection-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      // Without focus: inactive selection color, no caret.
+      await t(ctx, 'blur', v);
+      await t(ctx, 'settle');
+      const err2 = await golden(ctx, `selection-unfocused-dpr${dpr}`, await shot(ctx, v));
+      check(!err2, err2);
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
   },
 
   async longLine() {

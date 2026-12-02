@@ -237,6 +237,12 @@ export class GpuDevice implements FrameBudgetGroup {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
+    const textScissorY = y0 + h - surface.textY - surface.textH;
+    if (surface.underRects > 0) {
+      gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
+      this._rects(surface, w, h, 0, surface.underRects, counters);
+    }
+
     const atlas = surface.atlas;
     if (surface.streams.top > 0 && atlas.monoTexture !== null && atlas.tableTexture !== null) {
       atlas.ensureTextures();
@@ -263,24 +269,36 @@ export class GpuDevice implements FrameBudgetGroup {
       gl.uniform2f(p.uCell, atlas.font.cellW, atlas.font.lineH);
       gl.uniform1f(p.uPad, atlas.pad);
       gl.uniform1fv(p.uGamma, u, 2, 1);
-      gl.scissor(surface.textX, y0 + h - surface.textY - surface.textH, surface.textW, surface.textH);
+      gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.streams.top);
       counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
     }
 
-    if (surface.rectCount > 0) {
-      const p = this._rect;
-      this._use(p.program, counters);
-      gl.bindVertexArray(surface.rectVao);
-      gl.uniform2f(p.uView, w, h);
+    const overEnd = surface.underRects + surface.textRects;
+    if (surface.textRects > 0) {
+      gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
+      this._rects(surface, w, h, surface.underRects, surface.textRects, counters);
+    }
+    if (surface.rectCount > overEnd) {
       gl.scissor(0, y0, w, h);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.rectCount);
-      counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
+      this._rects(surface, w, h, overEnd, surface.rectCount - overEnd, counters);
     }
     gl.bindVertexArray(null);
     this._current = null;
     this.stats.drawCalls = counters[C_DRAW_CALLS]!;
     if (this.shared) surface._present(this.canvas, y0);
+  }
+
+  /** @hot Draws `count` rectangles from `first` under the current scissor. */
+  private _rects(surface: Surface, w: number, h: number, first: number, count: number, counters: Float64Array): void {
+    const gl = this.gl;
+    const p = this._rect;
+    this._use(p.program, counters);
+    gl.bindVertexArray(surface.rectVao);
+    surface._pointRects(gl, first);
+    gl.uniform2f(p.uView, w, h);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
+    counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
   }
 
   /** @hot */

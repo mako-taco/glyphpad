@@ -180,6 +180,7 @@ function sealTop(done: Stack<HistoryGroup> | null): Stack<HistoryGroup> | null {
 }
 
 function applyTransaction(h: HistoryState, tr: Transaction): HistoryState {
+  if (tr.annotation(Transaction.composition) === true) return h;
   const action = tr.annotation(fromHistory);
   const { depth, groupDelay } = tr.startState.facet(historyConfig);
 

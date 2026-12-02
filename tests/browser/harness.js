@@ -1,8 +1,8 @@
-// Page side of the M2 browser tests: builds editors on the benchmark bundle in lockstep mode (test
+// Page side of the browser tests: builds editors on the benchmark bundle in lockstep mode (test
 // clock, injected input, GL spy; benchmark plan §4.6) and answers the runner's queries.
 import * as core from '../../packages/core/dist/index.bench.js';
 
-const { EditorView, GpuDevice, bench } = core;
+const { EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 
 const FAMILY = 'JetBrains Mono Test';
 const clock = bench.useTestClock(document);
@@ -64,11 +64,40 @@ function genLines(n, width = 60) {
   return out.join('\n');
 }
 
+const hookLog = [];
+
+/** Input hooks that log every call; `consumeCode` / `consumeIntent` are reported handled. */
+function loggingHooks({ consumeCode, consumeIntent }) {
+  return inputHooks.of({
+    keydown(e, view, info) {
+      hookLog.push(['keydown', e.code, info.keystroke === keystroke(codeId(e.code), info.mods), info.composing]);
+      return e.code === consumeCode;
+    },
+    keyup(e) {
+      hookLog.push(['keyup', e.code]);
+      return false;
+    },
+    beforeinput(e, intent) {
+      hookLog.push(['beforeinput', intent]);
+      return intent === consumeIntent;
+    },
+    composition(info) {
+      hookLog.push(['composition', info.phase, info.data, info.from, info.to]);
+    },
+    focus() {
+      hookLog.push(['focus']);
+    },
+    blur() {
+      hookLog.push(['blur']);
+    },
+  });
+}
+
 const isNative = (f) => Function.prototype.toString.call(f).includes('[native code]');
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents }) {
     await fontReady;
     if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
     const parent = box(width, height, left, top);
@@ -79,9 +108,13 @@ const api = {
       api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap() });
       gpu = api.sharedDevice;
     }
+    const extensions = [history()];
+    if (hooks) extensions.push(loggingHooks(hooks));
+    if (intents !== undefined) extensions.push(inputIntents.of(intents));
     const view = new EditorView({
       parent,
       doc,
+      extensions,
       gpu,
       gpuOptions,
       font: { family: `"${FAMILY}"`, size },
@@ -237,6 +270,71 @@ const api = {
   },
   edit(i, from, to, insert) {
     views[i].dispatch({ changes: { from, to, insert } });
+    return settle();
+  },
+  focus(i) {
+    views[i].focus();
+    return views[i].hasFocus;
+  },
+  blur(i) {
+    views[i].blur();
+  },
+  text(i) {
+    return views[i].state.sliceDoc();
+  },
+  /** Selection as [[anchor, head], …] and the main index. */
+  sel(i) {
+    // selectionchange is async; read what the editor's next event would see.
+    views[i]._input._catchUp();
+    const s = views[i].state.selection;
+    const ranges = [];
+    for (let k = 0; k < s.count; k++) ranges.push([s.anchor(k), s.head(k)]);
+    return { ranges, main: s.main };
+  },
+  setSel(i, ranges, main) {
+    const b = new SelectionBuilder();
+    for (const [a, h] of ranges) b.add(a, h ?? a);
+    views[i].dispatch({ selection: b.finish(main ?? ranges.length - 1) });
+    return settle();
+  },
+  exec(i, id, args) {
+    const r = views[i].exec(id, args);
+    settle();
+    return r;
+  },
+  context(i, name) {
+    return views[i].context.get(name);
+  },
+  composing(i) {
+    return views[i].isComposing;
+  },
+  hookLog() {
+    return hookLog.splice(0);
+  },
+  input(i) {
+    const ta = views[i].inputTarget;
+    return { value: ta.value, start: ta.selectionStart, end: ta.selectionEnd, focused: document.activeElement === ta };
+  },
+  /** Page coordinates a quarter into the cell at `pos` (nearer its left edge). */
+  pagePos(i, pos) {
+    const v = views[i];
+    const c = v.coordsAtPos(pos);
+    const r = v.dom.getBoundingClientRect();
+    return { x: r.left + c.left + v.metrics.cellW / v.metrics.dpr / 4, y: r.top + (c.top + c.bottom) / 2 };
+  },
+  /** Fires a copy or cut event on the input element; returns the clipboard data written. */
+  copy(i, cut = false) {
+    const dt = new DataTransfer();
+    const e = new ClipboardEvent(cut ? 'cut' : 'copy', { clipboardData: dt, bubbles: true, cancelable: true });
+    views[i].inputTarget.dispatchEvent(e);
+    settle();
+    return { plain: dt.getData('text/plain'), payload: dt.getData('application/x-glyphpad'), prevented: e.defaultPrevented };
+  },
+  paste(i, text, payload = '') {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', text);
+    if (payload) dt.setData('application/x-glyphpad', payload);
+    views[i].inputTarget.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     return settle();
   },
   destroy(i) {

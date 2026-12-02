@@ -41,7 +41,7 @@
     {
       "name": "glyphpad (core, production)",
       "path": "packages/core/dist/index.js",
-      "limit": "45 KB"
+      "limit": "55 KB"
     },
     {
       "name": "@glyphpad/keys",

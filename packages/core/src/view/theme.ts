@@ -1,6 +1,6 @@
 import { parseColor } from '../soa/intern.js';
 
-// Editor colors for the M2 renderer. Syntax and decoration styles come with the highlighting and
+// Editor colors. Syntax and decoration styles come with the highlighting and
 // decoration milestones; this is the base palette (CSS hex colors).
 
 export interface Theme {
@@ -10,6 +10,13 @@ export interface Theme {
   invisible: string;
   scrollbarThumb: string;
   scrollbarThumbActive: string;
+  /** Selection background while the editor has focus. */
+  selection: string;
+  /** Selection background without focus. */
+  selectionInactive: string;
+  caret: string;
+  /** Underline of IME composition text. */
+  composition: string;
 }
 
 export const lightTheme: Theme = {
@@ -18,6 +25,10 @@ export const lightTheme: Theme = {
   invisible: '#cf222e',
   scrollbarThumb: '#0000002e',
   scrollbarThumbActive: '#00000059',
+  selection: '#add6ff',
+  selectionInactive: '#e5ebf1',
+  caret: '#000000',
+  composition: '#1f2328',
 };
 
 export const darkTheme: Theme = {
@@ -26,6 +37,10 @@ export const darkTheme: Theme = {
   invisible: '#f14c4c',
   scrollbarThumb: '#ffffff26',
   scrollbarThumbActive: '#ffffff4d',
+  selection: '#264f78',
+  selectionInactive: '#3a3d41',
+  caret: '#aeafad',
+  composition: '#d4d4d4',
 };
 
 export interface ResolvedTheme {
@@ -34,6 +49,10 @@ export interface ResolvedTheme {
   invisible: number;
   scrollbarThumb: number;
   scrollbarThumbActive: number;
+  selection: number;
+  selectionInactive: number;
+  caret: number;
+  composition: number;
   /** Coverage exponent: slightly heavier dark-on-light text (the M0 spike measured 95–97% ink). */
   gamma: number;
 }
@@ -48,6 +67,10 @@ export function resolveTheme(t: Theme): ResolvedTheme {
     invisible: parseColor(t.invisible),
     scrollbarThumb: parseColor(t.scrollbarThumb),
     scrollbarThumbActive: parseColor(t.scrollbarThumbActive),
+    selection: parseColor(t.selection),
+    selectionInactive: parseColor(t.selectionInactive),
+    caret: parseColor(t.caret),
+    composition: parseColor(t.composition),
     gamma: lum > 128 ? 0.85 : 1,
   };
 }

@@ -1,5 +1,6 @@
 import { benchState } from '../frame/bench-state.js';
-import { DIRTY_ALL, DIRTY_SCROLLBARS, DIRTY_SIZE, DIRTY_VIEWPORT, type DirtySet, DoubleDirtySet } from '../frame/dirty.js';
+import { redoDepth, undoDepth } from '../commands/history.js';
+import { DIRTY_ALL, DIRTY_SCROLLBARS, DIRTY_SELECTION, DIRTY_SIZE, DIRTY_VIEWPORT, type DirtySet, DoubleDirtySet } from '../frame/dirty.js';
 import { type FrameBudgetGroup, type FrameClient, FrameScheduler, type IdleTask } from '../frame/scheduler.js';
 import {
   C_DIRTY_ROWS,
@@ -31,12 +32,16 @@ import { GpuDevice, type GpuDeviceOptions } from '../render/device.js';
 import { InstanceStreams, STREAM_CELL, STREAM_FG, STREAM_GLYPH } from '../render/instances.js';
 import { RECT_FLOATS, Surface } from '../render/surface.js';
 import { ChunkedLineTable, type LineColumn } from '../soa/line-table.js';
+import type { Extension } from '../state/extension.js';
 import { EditorState, Transaction, type TransactionSpec } from '../state/transaction.js';
 import type { TextBuffer } from '../text/piece-tree.js';
+import { contextKey, ContextKeys, detectPlatform } from './context-keys.js';
+import { InputController } from './input.js';
 import { type FontOptions, type GridMetrics, measureFont } from './metrics.js';
 import { easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './scroll.js';
 import { StatsOverlay } from './stats-overlay.js';
 import { lightTheme, type ResolvedTheme, resolveTheme, type Theme } from './theme.js';
+import { ViewCommandRegistry } from './view-commands.js';
 
 // EditorView (plan §3.1, §5, §7, §9.5, §9.6): the frame loop and grid renderer for one editor.
 //
@@ -64,8 +69,10 @@ export interface EditorViewConfig {
   /** Element the editor is appended to. Its size is the editor's size. */
   parent?: HTMLElement;
   state?: EditorState;
-  /** Shorthand for `state: EditorState.create({ doc })`. */
+  /** Shorthand for `state: EditorState.create({ doc, extensions })`. */
   doc?: string;
+  /** Extensions for the state created from `doc` (ignored with `state`). */
+  extensions?: Extension;
   /** A shared GpuDevice (opt-in, §7.6.2). Without it the editor gets a private Device. */
   gpu?: GpuDevice;
   /** Options for the private Device. */
@@ -80,6 +87,8 @@ export interface EditorViewConfig {
   paddingLeft?: number;
   /** Show the stats overlay (development aid). */
   statsOverlay?: boolean;
+  /** Caret blink half-period in ms; 0 keeps the caret on. Default 530, and 0 with reduced motion. */
+  caretBlink?: number;
 }
 
 export type ViewEvent = 'scroll' | 'budgetexceeded';
@@ -98,6 +107,45 @@ const AXIS_X = 1;
 const AXIS_Y = 2;
 const DRAG_V = 1;
 const DRAG_H = 2;
+const POINTER_SELECT = 3;
+
+// Rectangle colors by palette index: a uint32 color above 2^31 passed to a call that isn't inlined is boxed (MEM-2).
+const PAL_THUMB = 0;
+const PAL_THUMB_ACTIVE = 1;
+const PAL_SELECTION = 2;
+const PAL_SELECTION_INACTIVE = 3;
+const PAL_CARET = 4;
+const PAL_COMPOSITION = 5;
+
+const CTX_KEYS: readonly (readonly [string, 'boolean' | 'number' | 'string', string])[] = [
+  ['editorFocus', 'boolean', 'The editor has keyboard focus'],
+  ['editorTextFocus', 'boolean', 'The editor text (not a panel inside it) has focus'],
+  ['readOnly', 'boolean', 'The document is read-only'],
+  ['composing', 'boolean', 'An IME composition is in progress'],
+  ['hasSelection', 'boolean', 'Some selection range is non-empty'],
+  ['hasMultipleSelections', 'boolean', 'More than one cursor or range'],
+  ['cursorCount', 'number', 'Number of selection ranges'],
+  ['languageId', 'string', 'Language of the document'],
+  ['canUndo', 'boolean', 'Undo would apply'],
+  ['canRedo', 'boolean', 'Redo would apply'],
+  ['overwriteMode', 'boolean', 'Typing overwrites'],
+  ['wordWrap', 'boolean', 'Lines wrap'],
+  ['isMac', 'boolean', 'Running on macOS or iOS'],
+  ['isWindows', 'boolean', 'Running on Windows'],
+  ['isLinux', 'boolean', 'Running on Linux'],
+];
+const CTX_EDITOR_FOCUS = 0;
+const CTX_EDITOR_TEXT_FOCUS = 1;
+const CTX_READ_ONLY = 2;
+const CTX_COMPOSING = 3;
+const CTX_HAS_SELECTION = 4;
+const CTX_HAS_MULTIPLE_SELECTIONS = 5;
+const CTX_CURSOR_COUNT = 6;
+const CTX_CAN_UNDO = 8;
+const CTX_CAN_REDO = 9;
+const CTX_IS_MAC = 12;
+const CTX_IS_WINDOWS = 13;
+const CTX_IS_LINUX = 14;
 
 export class EditorView implements FrameClient, IdleTask {
   readonly dom: HTMLDivElement;
@@ -115,6 +163,7 @@ export class EditorView implements FrameClient, IdleTask {
   readonly _budget: FrameBudgetGroup;
 
   private _theme: ResolvedTheme;
+  private readonly _palette = new Uint32Array(6);
   private readonly _font: FontOptions;
   private readonly _ownsDevice: boolean;
   private readonly _overscan: number;
@@ -173,20 +222,48 @@ export class EditorView implements FrameClient, IdleTask {
   private _destroyed = false;
   private readonly _cleanup: (() => void)[] = [];
   private _lastIdleSlices = 0;
+
+  /** Context keys for a binding layer's when-clauses (§8.3). */
+  readonly context = new ContextKeys();
+  /** Command lookup and execution over plugin, view and headless commands (§10). */
+  readonly commands: ViewCommandRegistry;
+  private readonly _input: InputController;
+  private readonly _ctxSlots: Int32Array;
+  private _ctxPlugins: readonly { readonly slot: number; readonly compute: (view: EditorView) => unknown }[] = [];
+  private _ctxPluginSpecs: unknown = null;
+
+  // Caret and selection (rect layers). Endpoint lines and columns are cached per selection.
+  private readonly _blinkMs: number;
+  private _blinkStart = 0;
+  private _blinkReset = true;
+  private _caretOn = true;
+  private _blinkTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  private readonly _blinkWake = (): void => {
+    this._blinkTimer = 0;
+    this.scheduler.request(this);
+  };
+  private _selFor: unknown = null;
+  private _selDoc: unknown = null;
+  private _selCount = 0;
+  /** Per range: from line, from column, to line, to column, head line, head column. */
+  private _selGeo = new Int32Array(6 * 8);
   /** Change visitor, created once (MEM-2). */
   private readonly _markChanged = (_fromA: number, _toA: number, fromB: number, toB: number): void => this._markLinesChanged(fromB, toB);
 
   constructor(config: EditorViewConfig = {}) {
-    this.state = config.state ?? EditorState.create({ doc: config.doc ?? '' });
+    this.state = config.state ?? EditorState.create({ doc: config.doc ?? '', extensions: config.extensions ?? [] });
+    this.commands = new ViewCommandRegistry(this);
     this.scheduler = FrameScheduler.of(globalThis.document);
     this._font = { ...config.font };
     this._theme = resolveTheme({ ...lightTheme, ...config.theme });
+    this._fillPalette();
     this._overscan = config.overscan ?? 4;
     this._padCss = config.paddingLeft ?? 4;
     this._sbCss = config.scrollbars?.size ?? 12;
     this._minThumbCss = config.scrollbars?.minThumb ?? 24;
     const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
     this._smoothWheel = (config.wheel?.smooth ?? true) && !reduced;
+    this._blinkMs = reduced ? 0 : (config.caretBlink ?? 530);
 
     const dom = document.createElement('div');
     dom.className = 'glyphpad';
@@ -216,10 +293,19 @@ export class EditorView implements FrameClient, IdleTask {
     this._widths = this._lineTable.defineColumn('widthCols', Uint32Array, WIDTH_UNKNOWN);
     if (!config.parent) dom.remove();
 
+    this._input = new InputController(this);
+    dom.appendChild(this._input.textarea);
+    this._input.attach((target, type, fn) => this._listen(target, type, fn));
     this._addScrollbarLayer();
     this._listen(dom, 'wheel', (e) => this._onWheel(e as WheelEvent), { passive: false });
-    this._listen(dom, 'focusin', () => (this._focused = true));
-    this._listen(dom, 'focusout', () => (this._focused = false));
+    this._listen(canvas, 'mousedown', (e) => e.preventDefault());
+    this._listen(canvas, 'pointerdown', (e) => this._onPointerDown(e as PointerEvent));
+    this._listen(canvas, 'pointermove', (e) => this._onPointerMove(e as PointerEvent));
+    this._listen(canvas, 'pointerup', (e) => this._onPointerUp(e as PointerEvent));
+    this._listen(canvas, 'pointercancel', (e) => this._onPointerUp(e as PointerEvent));
+    this._ctxSlots = this._declareContext();
+    this.context._refresh = () => this._refreshContext();
+    this.context._stale = true;
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => this._markSize());
       ro.observe(dom);
@@ -254,23 +340,60 @@ export class EditorView implements FrameClient, IdleTask {
 
   // --- Public API ------------------------------------------------------------------------------
 
-  /** Applies a transaction (or a spec, which becomes one) and schedules a frame. */
-  dispatch(tr: Transaction | TransactionSpec): void {
+  /** Applies a transaction (or a spec, which becomes one) and schedules a frame. Bound, so commands can call it detached. */
+  readonly dispatch = (tr: Transaction | TransactionSpec): void => {
     this.update(tr instanceof Transaction ? tr : this.state.update(tr));
-  }
+  };
 
   /** @hot Event clock: takes the new state; rendering happens on the next frame. */
   update(tr: Transaction): void {
+    if (this._input.composing && tr.annotation(Transaction.composition) !== true) tr = this._endCompositionFor(tr);
     const before = this.state.doc;
+    const prev = this.state;
     this.state = tr.state;
     const d = this._dirty.front;
     d.transactions++;
     if (tr.docChanged) d.addChange(tr.changes, before);
+    if (tr.docChanged || tr.state.selection !== prev.selection) {
+      d.flags |= DIRTY_SELECTION;
+      this._blinkReset = true;
+      this._input.markDirty();
+    }
+    if (tr.scrollIntoView) {
+      const sel = tr.state.selection;
+      this.scrollIntoView(sel.head(sel.main));
+    }
     this.scheduler.request(this);
+    this._afterUpdate();
+  }
+
+  /**
+   * @cold A transaction from elsewhere arrived mid-composition. The composed text is committed at
+   * the main cursor only, which leaves the document exactly as `tr` saw it, and `tr` is re-created
+   * on the new state.
+   */
+  private _endCompositionFor(tr: Transaction): Transaction {
+    this._input.commitComposition(false);
+    return this.state.update({
+      changes: tr.changes,
+      selection: tr.selectionSet ? tr.selection : undefined,
+      effects: tr.effects,
+      annotations: tr.annotations,
+      scrollIntoView: tr.scrollIntoView,
+      time: tr.time,
+    });
+  }
+
+  /** @hot Context keys and command-change listeners after a state change. */
+  private _afterUpdate(): void {
+    this.context._stale = true;
+    if (this.context.observed) this._refreshContext();
+    this.commands._check();
   }
 
   /** Replaces the state (a new document): everything is laid out again. */
   setState(state: EditorState): void {
+    if (this._input.composing) this._input.commitComposition(false);
     this.state = state;
     this._lineTable = new ChunkedLineTable(state.doc.lineCount);
     this._widths = this._lineTable.defineColumn('widthCols', Uint32Array, WIDTH_UNKNOWN);
@@ -286,8 +409,11 @@ export class EditorView implements FrameClient, IdleTask {
     this.surface.streams.reset();
     this._top = 0;
     this._left = 0;
+    d.flags |= DIRTY_SELECTION;
+    this._input.markDirty();
     this.scheduler.request(this);
     this.scheduler.requestIdle(this);
+    this._afterUpdate();
   }
 
   /** Vertical scroll position in CSS px. */
@@ -313,6 +439,44 @@ export class EditorView implements FrameClient, IdleTask {
   /** The longest line in columns, as far as the idle width scan has got. */
   get contentColumns(): number {
     return this._maxCols;
+  }
+
+  /** Line height in CSS px. */
+  get lineHeight(): number {
+    return this.metrics.lineH / this.metrics.dpr;
+  }
+
+  /** Lines that fit in the text area (the last one may be partly visible). */
+  get visibleLineCount(): number {
+    return Math.max(1, Math.floor(this.surface.textH / this.metrics.lineH));
+  }
+
+  /** Whether the editor's input element has focus. */
+  get hasFocus(): boolean {
+    return this._input.focused;
+  }
+
+  /** The hidden textarea that receives keyboard, IME and clipboard input (§8.3). */
+  get inputTarget(): HTMLTextAreaElement {
+    return this._input.textarea;
+  }
+
+  /** An IME composition is in progress. */
+  get isComposing(): boolean {
+    return this._input.composing;
+  }
+
+  focus(): void {
+    this._input.textarea.focus({ preventScroll: true });
+  }
+
+  blur(): void {
+    if (this.hasFocus) this._input.textarea.blur();
+  }
+
+  /** Runs a command by id or `commands.resolve` handle; false when unknown, disabled or not applied. */
+  exec(id: string | number, args?: unknown): boolean {
+    return this.commands.exec(id, args);
   }
 
   /** Scrolls to a position in CSS px; applied on the next frame. */
@@ -394,15 +558,29 @@ export class EditorView implements FrameClient, IdleTask {
   /** Changes the theme colors. */
   setTheme(theme: Partial<Theme>): void {
     this._theme = resolveTheme({ ...lightTheme, ...theme });
+    this._fillPalette();
     this.surface.background = this._theme.background;
     this.surface.gamma = this._theme.gamma;
     this._dirty.front.flags |= DIRTY_ALL | DIRTY_SCROLLBARS;
     this.scheduler.request(this);
   }
 
+  /** @cold */
+  private _fillPalette(): void {
+    const t = this._theme;
+    const p = this._palette;
+    p[PAL_THUMB] = t.scrollbarThumb;
+    p[PAL_THUMB_ACTIVE] = t.scrollbarThumbActive;
+    p[PAL_SELECTION] = t.selection;
+    p[PAL_SELECTION_INACTIVE] = t.selectionInactive;
+    p[PAL_CARET] = t.caret;
+    p[PAL_COMPOSITION] = t.composition;
+  }
+
   destroy(): void {
     if (this._destroyed) return;
     this._destroyed = true;
+    if (this._blinkTimer !== 0) clearTimeout(this._blinkTimer);
     this.scheduler.unregister(this);
     for (const f of this._cleanup) f();
     this.setStatsOverlay(false);
@@ -418,6 +596,103 @@ export class EditorView implements FrameClient, IdleTask {
   private _listen(target: EventTarget, type: string, fn: (e: Event) => void, options?: AddEventListenerOptions): void {
     target.addEventListener(type, fn, options);
     this._cleanup.push(() => target.removeEventListener(type, fn, options));
+  }
+
+  /** @cold Declares the core context keys; returns their slots in `CTX_*` order. */
+  private _declareContext(): Int32Array {
+    const c = this.context;
+    const slots = new Int32Array(CTX_KEYS.length);
+    for (let i = 0; i < CTX_KEYS.length; i++) {
+      const [name, type, description] = CTX_KEYS[i]!;
+      slots[i] = c.declare(name, type, description);
+    }
+    const platform = detectPlatform();
+    c.setSlot(slots[CTX_IS_MAC]!, platform === 'mac');
+    c.setSlot(slots[CTX_IS_WINDOWS]!, platform === 'windows');
+    c.setSlot(slots[CTX_IS_LINUX]!, platform === 'linux');
+    return slots;
+  }
+
+  /** @cold Recomputes the core and plugin context keys. */
+  private _refreshContext(): void {
+    const c = this.context;
+    c._stale = false;
+    const k = this._ctxSlots;
+    const state = this.state;
+    const sel = state.selection;
+    let hasSelection = false;
+    for (let i = 0; i < sel.count; i++) if (!sel.isEmpty(i)) hasSelection = true;
+    const focus = this._input.focused;
+    c.setSlot(k[CTX_EDITOR_FOCUS]!, focus);
+    c.setSlot(k[CTX_EDITOR_TEXT_FOCUS]!, focus);
+    c.setSlot(k[CTX_READ_ONLY]!, state.readOnly);
+    c.setSlot(k[CTX_COMPOSING]!, this._input.composing);
+    c.setSlot(k[CTX_HAS_SELECTION]!, hasSelection);
+    c.setSlot(k[CTX_HAS_MULTIPLE_SELECTIONS]!, sel.count > 1);
+    c.setSlot(k[CTX_CURSOR_COUNT]!, sel.count);
+    c.setSlot(k[CTX_CAN_UNDO]!, !state.readOnly && undoDepth(state) > 0);
+    c.setSlot(k[CTX_CAN_REDO]!, !state.readOnly && redoDepth(state) > 0);
+    const specs = state.facet(contextKey);
+    if (specs !== this._ctxPluginSpecs) {
+      this._ctxPluginSpecs = specs;
+      this._ctxPlugins = specs.map((spec) => ({ slot: c.declare(spec.name, spec.type, spec.description ?? ''), compute: spec.compute }));
+    }
+    const plugins = this._ctxPlugins;
+    for (let i = 0; i < plugins.length; i++) {
+      const p = plugins[i]!;
+      c.setSlot(p.slot, p.compute(this) as boolean | number | string);
+    }
+  }
+
+  /** @internal Focus moved into or out of the input element. */
+  _focusChanged(focus: boolean): void {
+    this._focused = focus;
+    this._blinkReset = true;
+    this._dirty.front.flags |= DIRTY_SELECTION;
+    this.scheduler.request(this);
+    this._afterUpdate();
+  }
+
+  /** @internal The composition started, changed or ended. */
+  _compositionChanged(): void {
+    this._dirty.front.flags |= DIRTY_SELECTION;
+    this.scheduler.request(this);
+    this._afterUpdate();
+  }
+
+  /** @cold Click places the cursor (shift extends) and focuses the editor; dragging extends. */
+  private _onPointerDown(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    this.focus();
+    const pos = this._posAtEvent(e);
+    const sel = this.state.selection;
+    const anchor = e.shiftKey ? sel.anchor(sel.main) : pos;
+    this._drag = POINTER_SELECT;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.dispatch({ selection: { anchor, head: pos }, userEvent: 'select.pointer', scrollIntoView: true });
+  }
+
+  /** @cold */
+  private _onPointerMove(e: PointerEvent): void {
+    if (this._drag !== POINTER_SELECT) return;
+    const pos = this._posAtEvent(e);
+    const sel = this.state.selection;
+    if (sel.count === 1 && sel.head(0) === pos) return;
+    this.dispatch({ selection: { anchor: sel.anchor(sel.main), head: pos }, userEvent: 'select.pointer', scrollIntoView: true });
+  }
+
+  /** @cold */
+  private _onPointerUp(e: PointerEvent): void {
+    if (this._drag !== POINTER_SELECT) return;
+    this._drag = 0;
+    if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+  }
+
+  /** @cold */
+  private _posAtEvent(e: MouseEvent): number {
+    const r = this.dom.getBoundingClientRect();
+    return this.posAtCoords({ x: e.clientX - r.left, y: e.clientY - r.top });
   }
 
   /** @cold */
@@ -682,6 +957,7 @@ export class EditorView implements FrameClient, IdleTask {
     c[C_IDLE_SLICES] = this.scheduler.idleSlices - this._lastIdleSlices;
     this._lastIdleSlices = this.scheduler.idleSlices;
     c[C_MAX_SLICE_MS] = this.scheduler.maxSliceMs;
+    if (this._input.dirty) this._input.flush();
     if (this._scrolled) {
       this._scrolled = false;
       const list = this._listeners.scroll;
@@ -752,6 +1028,7 @@ export class EditorView implements FrameClient, IdleTask {
     }
     this._top = this._clampTop(this._top);
     this._left = this._clampLeft(this._left);
+    this._sampleBlink(time);
     const m = this.metrics;
     // `| 0` keeps these int32 in optimized code: a double passed to a call that isn't inlined is boxed.
     let topLine = Math.floor(this._top / m.lineH) | 0;
@@ -779,6 +1056,25 @@ export class EditorView implements FrameClient, IdleTask {
     s.leftCol = leftCol;
     s.fracX = fracX;
     s.fracY = fracY;
+  }
+
+  /** @hot Caret blink, driven by the frame clock (so lockstep tests see it deterministically). */
+  private _sampleBlink(time: number): void {
+    if (this._blinkReset) {
+      this._blinkReset = false;
+      this._blinkStart = time;
+    }
+    const period = this._blinkMs;
+    let on = this._focused;
+    if (on && period > 0) {
+      const phase = (time - this._blinkStart) % (2 * period);
+      on = phase < period;
+      if (this._blinkTimer === 0) this._blinkTimer = setTimeout(this._blinkWake, Math.max(16, period - (phase % period)) | 0);
+    }
+    if (on !== this._caretOn) {
+      this._caretOn = on;
+      this._dirty.front.flags |= DIRTY_SELECTION;
+    }
   }
 
   /** @hot */
@@ -1039,17 +1335,160 @@ export class EditorView implements FrameClient, IdleTask {
       this._widthsChanged = false;
       d.flags |= DIRTY_SCROLLBARS;
     }
-    if ((d.flags & DIRTY_SCROLLBARS) !== 0) this._buildScrollbars();
+    if ((d.flags & (DIRTY_SCROLLBARS | DIRTY_SELECTION | DIRTY_VIEWPORT | DIRTY_SIZE)) !== 0) this._buildRects();
   }
 
-  /** @hot Scrollbar thumbs as rectangles (drawn in GL; the DOM layer only hit-tests). */
-  private _buildScrollbars(): void {
+  /** @hot The rectangle layers: selection under the text, carets and composition over it, then scrollbars. */
+  private _buildRects(): void {
+    const s = this.surface;
+    const sel = this.state.selection;
+    if (this._selFor !== sel || this._selDoc !== this.state.doc) this._cacheSelection();
+    const focused = this._focused;
+    let n = this._selectionRects(0, focused ? PAL_SELECTION : PAL_SELECTION_INACTIVE);
+    s.underRects = n;
+    if (focused && this._caretOn) n = this._caretRects(n);
+    if (this._input.composing) n = this._compositionRects(n);
+    s.textRects = n - s.underRects;
+    n = this._buildScrollbars(n);
+    s.rectCount = n;
+    s.rectsDirty = true;
+  }
+
+  /** @hot Line and column of every selection endpoint, recomputed when the selection or document changes. */
+  private _cacheSelection(): void {
+    const state = this.state;
+    const sel = state.selection;
+    const doc = state.doc;
+    const tab = state.tabSize;
+    this._selFor = sel;
+    this._selDoc = doc;
+    const count = sel.count;
+    if (this._selGeo.length < count * 6) this._growSelGeo(count * 6);
+    const g = this._selGeo;
+    for (let i = 0; i < count; i++) {
+      const from = sel.from(i);
+      const to = sel.to(i);
+      const head = sel.head(i);
+      const o = i * 6;
+      const fl = doc.lineNumberAt(from) | 0;
+      g[o] = fl;
+      g[o + 1] = cellColumnAt(doc, doc.lineStart(fl), from, tab);
+      const tl = to === from ? fl : doc.lineNumberAt(to) | 0;
+      g[o + 2] = tl;
+      g[o + 3] = to === from ? g[o + 1]! : cellColumnAt(doc, doc.lineStart(tl), to, tab);
+      const onFrom = head === from;
+      g[o + 4] = onFrom ? fl : tl;
+      g[o + 5] = onFrom ? g[o + 1]! : g[o + 3]!;
+    }
+    this._selCount = count;
+  }
+
+  /** @cold */
+  private _growSelGeo(n: number): void {
+    let len = this._selGeo.length;
+    while (len < n) len *= 2;
+    this._selGeo = new Int32Array(len);
+  }
+
+  /** @hot Selection backgrounds for the visible lines. */
+  private _selectionRects(n: number, color: number): number {
+    const s = this.surface;
+    const m = this.metrics;
+    const rows = s.rows;
+    const g = this._selGeo;
+    const first = s.topLine | 0;
+    const last = (first + Math.ceil(s.textH / m.lineH) + 1) | 0;
+    const viewEndCol = (s.leftCol + Math.ceil(s.textW / m.cellW) + 1) | 0;
+    for (let i = 0; i < this._selCount; i++) {
+      const o = i * 6;
+      const fl = g[o]!;
+      const tl = g[o + 2]!;
+      if (fl === tl && g[o + 1] === g[o + 3]) continue;
+      if (tl < first) continue;
+      if (fl > last) break;
+      const a = fl < first ? first : fl;
+      const b = tl > last ? last : tl;
+      for (let line = a; line <= b; line++) {
+        const c0 = line === fl ? g[o + 1]! : 0;
+        let c1: number;
+        if (line === tl) c1 = g[o + 3]!;
+        else {
+          // The line break is selected too: one cell past the line end.
+          const slot = rows.slotOf(line);
+          const cols = slot >= 0 ? rows.cols[slot]! : -1;
+          c1 = cols >= 0 ? cols + 1 : viewEndCol;
+        }
+        if (c1 > c0) n = this._cellRect(n, line, c0, c1, 0, 0, color);
+      }
+    }
+    return n;
+  }
+
+  /** @hot One caret per selection range on a visible line. */
+  private _caretRects(n: number): number {
+    const s = this.surface;
+    const m = this.metrics;
+    const g = this._selGeo;
+    const first = s.topLine | 0;
+    const last = (first + Math.ceil(s.textH / m.lineH) + 1) | 0;
+    const w = Math.max(1, Math.round(2 * m.dpr)) | 0;
+    for (let i = 0; i < this._selCount; i++) {
+      const line = g[i * 6 + 4]!;
+      if (line < first) continue;
+      if (line > last) break;
+      n = this._cellRect(n, line, g[i * 6 + 5]!, -1, w, 0, PAL_CARET);
+    }
+    return n;
+  }
+
+  /** @cold Underline under the IME composition text (once per composition update). */
+  private _compositionRects(n: number): number {
+    const doc = this.state.doc;
+    const tab = this.state.tabSize;
+    const from = Math.min(this._input.compFrom, doc.length);
+    const to = Math.min(this._input.compTo, doc.length);
+    if (to <= from) return n;
+    const fl = doc.lineNumberAt(from);
+    const tl = doc.lineNumberAt(to);
+    const h = Math.max(1, Math.round(this.metrics.dpr)) | 0;
+    for (let line = fl; line <= tl; line++) {
+      const start = doc.lineStart(line);
+      const c0 = line === fl ? cellColumnAt(doc, start, from, tab) : 0;
+      const c1 = line === tl ? cellColumnAt(doc, start, to, tab) : lineColumns(doc, start, doc.lineEnd(line), tab);
+      if (c1 > c0) n = this._cellRect(n, line, c0, c1, 0, h, PAL_COMPOSITION);
+    }
+    return n;
+  }
+
+  /**
+   * @hot A rectangle over cells `[c0, c1)` of `line` in device px. `c1 < 0` gives a caret of width
+   * `w` at `c0`; `h > 0` gives an underline of that height at the bottom of the line.
+   */
+  private _cellRect(n: number, line: number, c0: number, c1: number, w: number, h: number, color: number): number {
+    const s = this.surface;
+    const m = this.metrics;
+    const y = (s.textY + (line - s.topLine) * m.lineH - s.fracY) | 0;
+    const x0 = Math.round(s.textX + (c0 - s.leftCol) * m.cellW - s.fracX) | 0;
+    const lo = (s.textX - m.cellW) | 0;
+    const hi = (s.textX + s.textW + m.cellW) | 0;
+    let x = x0;
+    let rw = w;
+    if (c1 >= 0) {
+      const x1 = Math.round(s.textX + (c1 - s.leftCol) * m.cellW - s.fracX) | 0;
+      x = x0 < lo ? lo : x0;
+      rw = (x1 > hi ? hi : x1) - x;
+      if (rw <= 0) return n;
+    } else if (x0 < lo || x0 > hi) return n;
+    const top = h > 0 ? y + m.lineH - h : y;
+    return this._rectAt(n, x, top | 0, rw, h > 0 ? h : m.lineH | 0, color);
+  }
+
+  /** @hot Scrollbar thumbs as rectangles from index `n` (drawn in GL; the DOM layer only hit-tests). */
+  private _buildScrollbars(n: number): number {
     const s = this.surface;
     const dpr = this.metrics.dpr;
     const sb = Math.round(this._sbCss * dpr) | 0;
     const inset = Math.max(1, Math.round(2 * dpr)) | 0;
-    s.reserveRects(2);
-    let n = 0;
     // Thumbs snap to device pixels; int32 values also pass to `_rect` without boxing (MEM-2).
     const vTrack = this._thumbFor(DRAG_V);
     if (thumb.size > 0 && vTrack > 0) {
@@ -1059,19 +1498,24 @@ export class EditorView implements FrameClient, IdleTask {
     if (thumb.size > 0 && hTrack > 0) {
       n = this._rect(n, Math.round(thumb.pos) | 0, s.height - sb + inset, Math.round(thumb.size) | 0, sb - 2 * inset, this._drag === DRAG_H);
     }
-    s.rectCount = n;
-    s.rectsDirty = true;
+    return n;
   }
 
   /** @hot */
   private _rect(i: number, x: number, y: number, w: number, h: number, active: boolean): number {
+    return this._rectAt(i, x, y, w, h, active ? PAL_THUMB_ACTIVE : PAL_THUMB);
+  }
+
+  /** @hot `color` is a `PAL_*` index. */
+  private _rectAt(i: number, x: number, y: number, w: number, h: number, color: number): number {
     const s = this.surface;
+    if ((i + 1) * RECT_FLOATS > s.rects.length) s.reserveRects(i + 1);
     const o = i * RECT_FLOATS;
     s.rects[o] = x;
     s.rects[o + 1] = y;
     s.rects[o + 2] = w;
     s.rects[o + 3] = h;
-    s.rectBits[o + 4] = active ? this._theme.scrollbarThumbActive : this._theme.scrollbarThumb;
+    s.rectBits[o + 4] = this._palette[color]!;
     return i + 1;
   }
 
