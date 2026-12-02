@@ -177,6 +177,9 @@ const api = {
     const c = v.stats.counters;
     return {
       velocity: Array.from(v.frameInfo.scrollVelocity),
+      cursor: Array.from(v.frameInfo.mainCursor),
+      cursorCoords: v.coordsAtPos(v.state.selection.head(v.state.selection.main)),
+      dpr: v.metrics.dpr,
       passesRun: c[17],
       activeHolds: c[18],
       targetsAlive: c[9],

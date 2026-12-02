@@ -328,6 +328,8 @@ const tests: Record<string, () => Promise<void>> = {
     const spyOn = await t(ctx, 'spy', fx);
     check(info.passesRun === 1 && info.holds.includes('motionBlur'), `blur not on during a fling: ${JSON.stringify(info)}`);
     check(info.targetsAlive === 1 && spyOn.live.Framebuffer === base.Framebuffer + 1, `one pass should use the scene target only: ${JSON.stringify(info)} ${JSON.stringify(spyOn.live)}`);
+    const cc = info.cursorCoords;
+    check(Math.abs(info.cursor[0] - cc.left * info.dpr) < 1 && Math.abs(info.cursor[1] - cc.top * info.dpr) < 1, `FrameInfo.mainCursor ${info.cursor} vs coordsAtPos ${JSON.stringify(cc)}`);
     console.log(`    fling: velocity ${info.velocity[1].toFixed(0)} px/s, ${info.passesRun} pass, ${(info.gpuMemory / 1e6).toFixed(2)} MB of targets`);
     // It fades out on held frames, then the loop goes idle on the direct path.
     let frames = 0;

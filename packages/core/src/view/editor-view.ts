@@ -1163,6 +1163,11 @@ export class EditorView implements FrameClient, IdleTask {
     f.textRect[3] = s.textH;
     f.cellSize[0] = m.cellW;
     f.cellSize[1] = m.lineH;
+    const sel = this.state.selection;
+    if (this._selFor !== sel || this._selDoc !== this.state.doc) this._cacheSelection();
+    const o = sel.main * 6;
+    f.mainCursor[0] = s.textX + (this._selGeo[o + 5]! - s.leftCol) * m.cellW - s.fracX;
+    f.mainCursor[1] = s.textY + (this._selGeo[o + 4]! - s.topLine) * m.lineH - s.fracY;
     f.setColor(FRAME_BG, this._theme.background);
     f.setColor(FRAME_FG, this._theme.foreground);
   }

@@ -30,7 +30,7 @@ export interface FrameInfo {
   /** Cell width and line height, device px. */
   readonly cellSize: ReadonlyFloat32Array;
   readonly lineHeight: number;
-  /** Main cursor position in device px (-1, -1 while no caret is drawn; carets arrive with M3). */
+  /** Top-left of the main caret's cell in device px, y down from the canvas top; outside `textRect` when scrolled away. */
   readonly mainCursor: ReadonlyFloat32Array;
   /** Bottom-left of this Surface's region in the render target, device px (non-zero on shared Devices). */
   readonly surfaceOrigin: ReadonlyFloat32Array;
