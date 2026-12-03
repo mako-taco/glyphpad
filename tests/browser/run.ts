@@ -380,7 +380,7 @@ const tests: Record<string, () => Promise<void>> = {
     const done = fs.findIndex((f) => f.top === target);
     const monotonic = fs.every((f, k) => k === 0 || f.top >= fs[k - 1]!.top);
     check(fs[0].top < target && target - fs[0].top <= 150 && monotonic, `animated jump didn't ease its end: ${JSON.stringify(fs.slice(0, 4))}`);
-    check(done > 0 && done <= 12 && fs.some((f: { passes: number }) => f.passes > 0), `animated jump: done at frame ${done}, ${JSON.stringify(fs.slice(0, 12))}`);
+    check(done > 0 && done <= 6 && fs.some((f: { passes: number }) => f.passes > 0), `animated jump: done at frame ${done}, ${JSON.stringify(fs.slice(0, 12))}`);
     // The cut to the start of the tail isn't motion: the first frame's velocity is the eased step's.
     check(fs[0].vy < 5000, `cut counted as motion: ${fs[0].vy}`);
     const peak = Math.max(...fs.map((f) => f.vy));
