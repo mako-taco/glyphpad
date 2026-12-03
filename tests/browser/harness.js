@@ -10,6 +10,7 @@ import { highlightOccurrences } from '../../packages/core/dist/occurrences.bench
 import { highlightWhitespace } from '../../packages/core/dist/whitespace.bench.js';
 import { search, SearchQuery, setSearchQuery } from '../../packages/core/dist/search.bench.js';
 import { announcements } from '../../packages/core/dist/announce.bench.js';
+import { foldGutter, folding } from '../../packages/core/dist/fold.bench.js';
 import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
@@ -22,7 +23,7 @@ import { parser as jsParser } from '@lezer/javascript';
 
 const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
-const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace', 'panel', 'search', 'tooltip', 'announce'].map((n) => `/packages/core/dist/${n}.bench.js`);
+const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace', 'panel', 'search', 'tooltip', 'announce', 'fold'].map((n) => `/packages/core/dist/${n}.bench.js`);
 const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/core/dist/gutter.bench.js', ...BUILTIN_BUNDLES, '/packages/motion-blur/dist/index.bench.js'];
 const { Decoration, decorations, domEventHandlers, exceptionSink, gutter, inputHandler, mouseSelectionStyle, renderLayer, SelectionSet, StateField, updateListener, ViewPlugin } = core;
 
@@ -142,6 +143,7 @@ const EXT = {
   closeBrackets: () => closeBrackets(),
   search: () => search(),
   announce: () => announcements,
+  fold: () => [folding(), foldGutter()],
   /** A hover tooltip naming the word under the pointer. */
   hover: () =>
     hoverTooltip(
@@ -651,6 +653,13 @@ const api = {
     views[i].dom.dispatchEvent(e);
     settle();
     return e.defaultPrevented;
+  },
+  rowInfo(i, line) {
+    const v = views[i];
+    return { row: v.rowOfLine(line), back: v.lineAtRow(v.rowOfLine(line)), visible: v.visibleLines, maxScrollTop: v.maxScrollTop, top: v.coordsAtPos(v.state.doc.lineStart(line)).top, lineH: v.lineHeight };
+  },
+  posAt(i, x, y) {
+    return views[i].posAtCoords({ x, y });
   },
   zoomInfo(i) {
     const v = views[i];

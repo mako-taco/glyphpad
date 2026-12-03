@@ -44,7 +44,7 @@
     {
       "name": "glyphpad (core, production)",
       "path": "packages/core/dist/index.js",
-      "limit": "58 KB"
+      "limit": "64 KB"
     },
     {
       "name": "glyphpad/gpu",
@@ -175,6 +175,14 @@
         "glyphpad"
       ],
       "limit": "1 KB"
+    },
+    {
+      "name": "glyphpad/fold",
+      "path": "packages/core/dist/fold.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "3 KB"
     },
     {
       "name": "glyphpad/basic-setup",

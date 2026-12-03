@@ -3,6 +3,7 @@
 import { highlightActiveLine } from './active-line.js';
 import { announcements } from './announce.js';
 import { bracketMatching, closeBrackets } from './brackets.js';
+import { foldGutter, folding } from './fold.js';
 import { lineNumbers } from './gutter.js';
 import { indentGuides } from './indent-guides.js';
 import { type Extension, history } from './index.js';
@@ -12,10 +13,13 @@ import { highlightWhitespace } from './whitespace.js';
 
 /**
  * Line numbers, history, active line, bracket matching and auto-close, occurrence highlighting,
- * indent guides, whitespace in selections, search and replace, and screen-reader announcements. Folding joins it with M7/M8.
+ * indent guides, whitespace in selections, search and replace, screen-reader announcements, and
+ * folding with its gutter.
  */
 export const basicSetup: Extension = [
   lineNumbers(),
+  foldGutter(),
+  folding(),
   history(),
   highlightActiveLine(),
   bracketMatching(),

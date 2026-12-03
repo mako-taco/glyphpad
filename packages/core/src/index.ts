@@ -161,6 +161,7 @@ export {
   logException,
   mouseSelectionStyle,
   renderLayer,
+  hiddenLines,
   styles,
   updateListener,
   ViewPlugin,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { builtinCommands, viewCommands } from '../../../packages/core/src/index.js';
 import { syntaxCommandInfos } from '../../../packages/core/src/lang-lezer.js';
+import { foldCommands } from '../../../packages/core/src/fold.js';
 import { searchCommands } from '../../../packages/core/src/search.js';
 import { createKeymap, type Platform } from '../../../packages/keys/src/index.js';
 import { fuzzyScore } from '../src/keymap/palette.js';
@@ -10,7 +11,7 @@ import { unboundCommands, vscodeKeymap } from '../src/keymap/vscode-keymap.js';
 // Action audit (plan §10.1): every binding targets a public command, and every public command is
 // bound on some platform or allow-listed with a reason.
 
-const publicIds = new Set<string>([...builtinCommands.map((c) => c.id), ...viewCommands.map((c) => c.id), ...demoCommandIds, ...searchCommands.map((c) => c.id), ...syntaxCommandInfos.map((c) => c.id), 'brackets.deleteBracketPair']);
+const publicIds = new Set<string>([...builtinCommands.map((c) => c.id), ...viewCommands.map((c) => c.id), ...demoCommandIds, ...searchCommands.map((c) => c.id), ...foldCommands.map((c) => c.id), ...syntaxCommandInfos.map((c) => c.id), 'brackets.deleteBracketPair']);
 const platforms: Platform[] = ['mac', 'win', 'linux'];
 
 describe('VS Code keymap audit', () => {

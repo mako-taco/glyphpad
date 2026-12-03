@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","glyphpad/fold":"/packages/core/dist/fold.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -1542,6 +1542,37 @@ const tests: Record<string, () => Promise<void>> = {
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();
     }
+  },
+
+  async folding() {
+    // §8.9, §9.3: folds hide whole lines; rows, coordinates and hit testing skip them; edits map folds.
+    const doc = ['function f(a) {', '  if (a) {', '    return 1;', '  }', '  return 2;', '}', 'f(1);', 'f(2);'].join('\n');
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc, width: 420, height: 180, ext: ['sink', 'lines', 'fold'] });
+    await t(ctx, 'setSel', v, [[doc.indexOf('if')]]);
+    check(await t(ctx, 'exec', v, 'fold.toggle'), 'fold.toggle failed');
+    const info = (line: number) => ctx.page.evaluate(([k, l]) => (window as any).t.rowInfo(k, l), [v, line]);
+    const at6 = await info(6);
+    check(at6.row === 5, `line 6 at row ${at6.row}, want 5 (line 2 hidden)`);
+    check(at6.back === 6 && Math.abs(at6.top - 5 * at6.lineH) < 0.01, `row mapping ${JSON.stringify(at6)}`);
+    check((await info(2)).row === 2, 'a hidden line maps to the next visible row');
+    const pos = await ctx.page.evaluate(([k, y]) => (window as any).t.posAt(k, 200, y), [v, 5.5 * at6.lineH]);
+    check(pos === doc.indexOf('f(1);') + 5, `hit test below the fold gave ${pos}`);
+    let err = await golden(ctx, 'fold-dpr1', await shot(ctx, v));
+    check(!err, err);
+    // An edit above the fold keeps it folded and moves it.
+    await t(ctx, 'edit', v, 0, 0, '// x\n');
+    check((await info(7)).row === 6, `after an edit above, line 7 at row ${(await info(7)).row}`);
+    // A cursor moved into the hidden lines unfolds them.
+    await t(ctx, 'setSel', v, [[doc.indexOf('return 1') + 10]]);
+    check((await info(7)).row === 7, 'cursor inside the fold did not unfold it');
+    check(await t(ctx, 'exec', v, 'fold.foldAll'), 'fold.foldAll failed');
+    check((await info(7)).row === 3, `foldAll: line 7 at row ${(await info(7)).row}`);
+    check(await t(ctx, 'exec', v, 'fold.unfoldAll'), 'fold.unfoldAll failed');
+    check((await info(7)).row === 7, 'unfoldAll');
+    check((await t(ctx, 'extLog')).errors.length === 0, `exception sink: ${JSON.stringify((await t(ctx, 'extLog')).errors)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
   },
 
   async closeBracketsTyping() {
