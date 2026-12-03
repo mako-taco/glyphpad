@@ -105,7 +105,9 @@ export class InputController {
     t.setAttribute('autocorrect', 'off');
     t.setAttribute('spellcheck', 'false');
     t.setAttribute('wrap', 'off');
+    t.setAttribute('role', 'textbox');
     t.setAttribute('aria-multiline', 'true');
+    t.setAttribute('aria-roledescription', 'code editor');
     t.setAttribute('aria-label', 'Editor content');
     t.style.cssText =
       'position:absolute;left:0;top:0;margin:0;padding:0;border:0;outline:none;resize:none;overflow:hidden;' +

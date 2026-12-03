@@ -1,6 +1,7 @@
 // glyphpad/basic-setup (plan §8.9): the usual editor extensions in one array. Like the built-ins it
 // is made of, it binds no keys; pair it with a binding layer such as @glyphpad/keys.
 import { highlightActiveLine } from './active-line.js';
+import { announcements } from './announce.js';
 import { bracketMatching, closeBrackets } from './brackets.js';
 import { lineNumbers } from './gutter.js';
 import { indentGuides } from './indent-guides.js';
@@ -11,7 +12,7 @@ import { highlightWhitespace } from './whitespace.js';
 
 /**
  * Line numbers, history, active line, bracket matching and auto-close, occurrence highlighting,
- * indent guides, whitespace in selections, and search and replace. Folding joins it with M7/M8.
+ * indent guides, whitespace in selections, search and replace, and screen-reader announcements. Folding joins it with M7/M8.
  */
 export const basicSetup: Extension = [
   lineNumbers(),
@@ -23,6 +24,7 @@ export const basicSetup: Extension = [
   indentGuides(),
   highlightWhitespace({ mode: 'selection' }),
   search(),
+  announcements,
 ];
 
 /** Line numbers, history and search only. */

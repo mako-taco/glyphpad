@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -1582,6 +1582,56 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.page.mouse.move(p.x, p.y + 300);
     await tip.waitFor({ state: 'detached', timeout: 2000 });
     check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async accessibility() {
+    // §15: the input's roles, the live region for cursor counts, jumps and undo, and forced colors.
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'one two one\nthree one', width: 400, height: 120, ext: ['search', 'announce'] });
+    const ta = ctx.page.locator('textarea.glyphpad-input');
+    check((await ta.getAttribute('role')) === 'textbox' && (await ta.getAttribute('aria-roledescription')) === 'code editor', 'textarea roles');
+    const region = ctx.page.locator('.glyphpad-announce');
+    check((await region.getAttribute('aria-live')) === 'polite', 'no polite live region');
+    const said = async (want: string): Promise<void> => {
+      await ctx.page.waitForFunction((w) => document.querySelector('.glyphpad-announce')?.textContent === w, want, { timeout: 2000 }).catch(() => undefined);
+      check((await region.textContent()) === want, `announced ${JSON.stringify(await region.textContent())}, want ${JSON.stringify(want)}`);
+    };
+    await t(ctx, 'setSel', v, [[0], [8], [18]]);
+    await said('3 cursors');
+    await t(ctx, 'setSel', v, [[0]]);
+    await said('One cursor');
+    await ctx.page.evaluate(() => (window as any).t.searchFor(0, 'three'));
+    await t(ctx, 'exec', v, 'search.findNext');
+    await said('Line 2, column 1: three one');
+    await t(ctx, 'edit', v, 0, 3, 'ONE');
+    await t(ctx, 'exec', v, 'editor.undo');
+    await said('Undo');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async zoom() {
+    // §9.5 zoom: the zoom commands and Ctrl-wheel change the font size, keep the top line, and reset.
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: lines(500), width: 500, height: 300, ext: ['lines'] });
+    await t(ctx, 'scrollTo', v, 20 * (await ctx.page.evaluate(() => (window as any).t.lineHeight(0))), 0);
+    const before = await ctx.page.evaluate(() => (window as any).t.zoomInfo(0));
+    check(await t(ctx, 'exec', v, 'editor.zoomIn'), 'zoomIn failed');
+    await t(ctx, 'exec', v, 'editor.zoomIn');
+    const bigger = await ctx.page.evaluate(() => (window as any).t.zoomInfo(0));
+    check(bigger.size === before.size + 2 && bigger.lineH > before.lineH, `zoomIn: ${JSON.stringify([before, bigger])}`);
+    check(bigger.topLine === before.topLine, `zoom moved the top line: ${JSON.stringify([before, bigger])}`);
+    await t(ctx, 'exec', v, 'editor.zoomReset');
+    const reset = await ctx.page.evaluate(() => (window as any).t.zoomInfo(0));
+    check(reset.size === before.size && reset.lineH === before.lineH, `zoomReset: ${JSON.stringify(reset)}`);
+    // Ctrl-wheel zooms only with `wheel.zoom`: a view without it leaves the event to the page.
+    const wheel = (i: number) => ctx.page.evaluate((k) => (window as any).t.ctrlWheel(k, -100), i);
+    check((await wheel(v)) === false && (await ctx.page.evaluate(() => (window as any).t.zoomInfo(0))).size === before.size, 'Ctrl-wheel zoomed without wheel.zoom');
+    const z = await t(ctx, 'create', { doc: 'zoom', width: 300, height: 100, wheelZoom: true });
+    check((await wheel(z)) === true, 'Ctrl-wheel with wheel.zoom was not prevented');
+    check((await ctx.page.evaluate((k) => (window as any).t.zoomInfo(k), z)).size === before.size + 2, 'Ctrl-wheel -100 px did not zoom in two steps');
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },

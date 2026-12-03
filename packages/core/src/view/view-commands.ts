@@ -123,6 +123,9 @@ export const viewCommands: readonly CommandInfo[] = [
     v.blur();
     return true;
   }),
+  viewCommand('zoomIn', 'Increase Font Size', 'view', (v) => (v.setFontSize(v.fontSize + 1), true)),
+  viewCommand('zoomOut', 'Decrease Font Size', 'view', (v) => (v.setFontSize(v.fontSize - 1), true)),
+  viewCommand('zoomReset', 'Reset Font Size', 'view', (v) => (v.setFontSize(v.baseFontSize), true)),
   viewCommand('toggleTabFocusMode', 'Toggle Tab Key Moves Focus', 'view', (v) => {
     v.tabFocusMode = !v.tabFocusMode;
     return true;

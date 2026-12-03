@@ -768,6 +768,7 @@ export interface EditorStateConfig {
 // @public (undocumented)
 export class EditorView implements FrameClient, IdleTask {
     constructor(config?: EditorViewConfig);
+    get baseFontSize(): number;
     // (undocumented)
     blur(): void;
     // (undocumented)
@@ -803,6 +804,7 @@ export class EditorView implements FrameClient, IdleTask {
     _focusChanged(focus: boolean): void;
     // (undocumented)
     _focused: boolean;
+    get fontSize(): number;
     get frameInfo(): FrameInfo;
     _gutterDown(x: number, line: number, e: PointerEvent): boolean;
     _handleInput(from: number, to: number, text: string): boolean;
@@ -854,6 +856,7 @@ export class EditorView implements FrameClient, IdleTask {
     }): void;
     get scrollTop(): number;
     _selectionStyle(e: PointerEvent): MouseSelectionStyle | null;
+    setFontSize(size: number): void;
     setState(state: EditorState): void;
     setStatsOverlay(on: boolean): void;
     setTheme(theme: Partial<Theme>): void;
@@ -881,6 +884,7 @@ export class EditorView implements FrameClient, IdleTask {
 
 // @public (undocumented)
 export interface EditorViewConfig {
+    ariaLabel?: string;
     caretBlink?: number;
     doc?: string;
     extensions?: Extension;
@@ -2787,6 +2791,7 @@ export class ViewUpdate {
 // @public (undocumented)
 export interface WheelOptions {
     smooth?: boolean;
+    zoom?: boolean;
 }
 
 // @public

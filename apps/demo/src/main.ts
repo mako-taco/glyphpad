@@ -111,6 +111,7 @@ function mount(): void {
     state: stateFor(docSel.value),
     font: { family: `"${FAMILY}", ui-monospace, monospace`, size: Number(sizeSel.value) },
     theme: theme(),
+    wheel: { zoom: true },
     statsOverlay: statsBox.checked,
   });
   shell.view = view;
