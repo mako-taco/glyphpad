@@ -23,6 +23,36 @@
       "bench": "./dist/gutter.bench.js",
       "development": "./dist/gutter.dev.js",
       "default": "./dist/gutter.js"
+    },
+    "./active-line": {
+      "types": "./dist/types/active-line.d.ts",
+      "bench": "./dist/active-line.bench.js",
+      "development": "./dist/active-line.dev.js",
+      "default": "./dist/active-line.js"
+    },
+    "./brackets": {
+      "types": "./dist/types/brackets.d.ts",
+      "bench": "./dist/brackets.bench.js",
+      "development": "./dist/brackets.dev.js",
+      "default": "./dist/brackets.js"
+    },
+    "./indent-guides": {
+      "types": "./dist/types/indent-guides.d.ts",
+      "bench": "./dist/indent-guides.bench.js",
+      "development": "./dist/indent-guides.dev.js",
+      "default": "./dist/indent-guides.js"
+    },
+    "./occurrences": {
+      "types": "./dist/types/occurrences.d.ts",
+      "bench": "./dist/occurrences.bench.js",
+      "development": "./dist/occurrences.dev.js",
+      "default": "./dist/occurrences.js"
+    },
+    "./whitespace": {
+      "types": "./dist/types/whitespace.d.ts",
+      "bench": "./dist/whitespace.bench.js",
+      "development": "./dist/whitespace.dev.js",
+      "default": "./dist/whitespace.js"
     }
   },
   "files": [
@@ -33,6 +63,11 @@
   },
   "buildEntries": [
     "gpu",
-    "gutter"
+    "gutter",
+    "active-line",
+    "brackets",
+    "indent-guides",
+    "occurrences",
+    "whitespace"
   ]
 }

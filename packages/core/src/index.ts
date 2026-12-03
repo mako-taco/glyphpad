@@ -62,7 +62,7 @@ export {
 export { builtinCommands, getCommand, isCommandEnabled, listCommands, runCommand } from './commands/registry.js';
 export * from './commands/selection.js';
 export { boxOf, boxSelectDown, boxSelection, boxSelectLeft, boxSelectRight, boxSelectUp, moveBox } from './commands/box.js';
-export { columnAt, posAtColumn } from './commands/text.js';
+export { charClass, CLASS_NEWLINE, CLASS_PUNCT, CLASS_SPACE, CLASS_WORD, columnAt, posAtColumn } from './commands/text.js';
 
 // Struct-of-arrays containers
 export { Interner, ScopeTable, StyleTable, parseColor, STYLE_BOLD, STYLE_ITALIC, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE, type StyleSpec } from './soa/intern.js';

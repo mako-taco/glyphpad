@@ -384,6 +384,14 @@ export class EditorView implements FrameClient, IdleTask {
       rect: (x, y, w, h, color) => {
         this._sinkN = this._raw(this._sinkN, this._rectAt(this._sinkN, x | 0, y | 0, w | 0, h | 0, PAL_RAW), color);
       },
+      box: (line, col, x, y, w, h, color) => {
+        const s = this.surface;
+        const m = this.metrics;
+        const left = Math.round(s.textX + (col - s.leftCol) * m.cellW - s.fracX) + x;
+        if (left < s.textX - w || left >= s.textX + s.textW) return;
+        const top = s.textY + (line - s.topLine) * m.lineH - s.fracY + y;
+        this._sinkN = this._raw(this._sinkN, this._rectAt(this._sinkN, left | 0, top | 0, w | 0, h | 0, PAL_RAW), color);
+      },
     };
     this.scheduler = FrameScheduler.of(globalThis.document);
     this._font = { ...config.font };

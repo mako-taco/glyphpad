@@ -3,12 +3,18 @@
 import * as core from '../../packages/core/dist/index.bench.js';
 import { fullscreenPass, passBudget, renderPass } from '../../packages/core/dist/gpu.bench.js';
 import { lineNumbers } from '../../packages/core/dist/gutter.bench.js';
+import { highlightActiveLine } from '../../packages/core/dist/active-line.bench.js';
+import { bracketMatching, closeBrackets } from '../../packages/core/dist/brackets.bench.js';
+import { indentGuides } from '../../packages/core/dist/indent-guides.bench.js';
+import { highlightOccurrences } from '../../packages/core/dist/occurrences.bench.js';
+import { highlightWhitespace } from '../../packages/core/dist/whitespace.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 
 const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
-const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/core/dist/gutter.bench.js', '/packages/motion-blur/dist/index.bench.js'];
+const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace'].map((n) => `/packages/core/dist/${n}.bench.js`);
+const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/core/dist/gutter.bench.js', ...BUILTIN_BUNDLES, '/packages/motion-blur/dist/index.bench.js'];
 const { Decoration, decorations, domEventHandlers, exceptionSink, gutter, inputHandler, mouseSelectionStyle, renderLayer, SelectionSet, StateField, updateListener, ViewPlugin } = core;
 
 const FAMILY = 'JetBrains Mono Test';
@@ -98,6 +104,9 @@ const EXT = {
         for (let l = first; l <= last; l++) sink.cells(l, 4, 5, 0xd0d0d0ff, 2);
       },
     }),
+  /** The M6b built-ins that draw (plan §8.9). */
+  builtins: () => [highlightActiveLine(), bracketMatching(), indentGuides(), highlightOccurrences(), highlightWhitespace()],
+  closeBrackets: () => closeBrackets(),
   probe: () => probePlugin(),
   /** A plugin that only counts its updates (allocation tests: allocations inlined into the core would count). */
   counter: () =>

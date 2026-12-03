@@ -61,6 +61,46 @@
       "limit": "1 KB"
     },
     {
+      "name": "glyphpad/active-line",
+      "path": "packages/core/dist/active-line.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
+      "name": "glyphpad/brackets",
+      "path": "packages/core/dist/brackets.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "2 KB"
+    },
+    {
+      "name": "glyphpad/indent-guides",
+      "path": "packages/core/dist/indent-guides.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
+      "name": "glyphpad/occurrences",
+      "path": "packages/core/dist/occurrences.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
+      "name": "glyphpad/whitespace",
+      "path": "packages/core/dist/whitespace.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
       "name": "@glyphpad/keys",
       "path": "packages/keys/dist/index.js",
       "limit": "6 KB"
