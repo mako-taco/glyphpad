@@ -1532,6 +1532,45 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.context.close();
   },
 
+  async widthScan() {
+    // The idle width scan (horizontal scroll range) rescans only edited lines, and follows them
+    // when lines are inserted or deleted before it runs.
+    const ctx = await open(1);
+    const docLines = Array.from({ length: 2000 }, (_, i) => (i === 1500 ? 'w'.repeat(50) : 'abcdefghij'));
+    const v = await t(ctx, 'create', { doc: docLines.join('\n'), width: 640, height: 200 });
+    const cols = async (): Promise<number> => (await t(ctx, 'info', v)).contentColumns;
+    check((await cols()) === 50, `initial ${await cols()}`);
+    // A longer line far above the longest.
+    await t(ctx, 'edit', v, await t(ctx, 'lineEnd', v, 100), await t(ctx, 'lineEnd', v, 100), 'x'.repeat(70));
+    check((await cols()) === 80, `after widening line 100: ${await cols()}`);
+    // Shrinking the longest line rescans everything.
+    await t(ctx, 'edit', v, (await t(ctx, 'lineEnd', v, 100)) - 70, await t(ctx, 'lineEnd', v, 100), '');
+    check((await cols()) === 50, `after shrinking line 100: ${await cols()}`);
+    // Two transactions before any idle work: widen line 1800, then insert lines above it.
+    const e1800 = await t(ctx, 'lineEnd', v, 1800);
+    await t(ctx, 'dispatchAll', v, [{ changes: { from: e1800, insert: 'y'.repeat(200) } }, { changes: { from: 0, insert: '\n'.repeat(300) } }]);
+    check((await cols()) === 210, `after widening line 1800 then inserting lines above: ${await cols()}`);
+    // Widen a line, then delete lines above it, in one go; and widen the last line.
+    const e1990 = await t(ctx, 'lineEnd', v, 1990);
+    const last = await t(ctx, 'lineEnd', v, 2299);
+    await t(ctx, 'dispatchAll', v, [{ changes: [{ from: e1990, insert: 'z'.repeat(300) }, { from: last, insert: 'q'.repeat(400) }] }, { changes: { from: 0, to: 200 } }]);
+    check((await cols()) === 410, `after widening lines 1990 and the last, then deleting lines above: ${await cols()}`);
+    // Typing at the end of the longest line keeps it the longest without a rescan.
+    const lastLine = (await t(ctx, 'info', v)).lineCount - 1;
+    for (let i = 0; i < 5; i++) {
+      const end = await t(ctx, 'lineEnd', v, lastLine);
+      await t(ctx, 'edit', v, end, end, 'k');
+    }
+    check((await cols()) === 415, `after typing on the longest line: ${await cols()}`);
+    // Lines inserted above the longest line move it; shrinking it afterwards still finds the next one.
+    await t(ctx, 'edit', v, 0, 0, '\n\n\n');
+    const e = await t(ctx, 'lineEnd', v, lastLine + 3);
+    await t(ctx, 'edit', v, e - 415, e, '');
+    check((await cols()) === 310, `after inserting lines above the longest line and emptying it: ${await cols()}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
   async extensionGoldens() {
     // §8.4, §8.5, §8.2: line numbers and a breakpoint gutter, mark and line decorations, a render layer.
     for (const dpr of [1, 2]) {
