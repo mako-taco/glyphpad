@@ -1,9 +1,9 @@
-import type { FrameBudgetGroup } from '../frame/scheduler.js';
 import { C_DRAW_CALLS, C_PROGRAM_SWITCHES } from '../frame/stats.js';
 import { type AtlasFont, GlyphAtlas } from './atlas.js';
 import type { FrameGraph, SharedProgram } from '../gpu/graph.js';
 import { type PassCaps, STAGE_SCENE_BG, STAGE_SCENE_OVERLAY, STAGE_SCENE_TEXT } from './pass.js';
 import { GLYPH_FS, GLYPH_VS, RECT_FS, RECT_VS } from './shaders.js';
+import type { RenderDevice } from './renderer.js';
 import type { Surface } from './surface.js';
 
 // GpuDevice (plan §7.6): the WebGL2 context, programs, glyph atlases and context-loss handling.
@@ -73,7 +73,9 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
   return program;
 }
 
-export class GpuDevice implements FrameBudgetGroup {
+export class GpuDevice implements RenderDevice {
+  /** Which renderer this Device is (`Canvas2DDevice` is `'canvas2d'`). */
+  readonly kind = 'webgl2' as const;
   readonly shared: boolean;
   budgetMs: number;
   _spent = 0;

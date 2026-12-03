@@ -184,8 +184,9 @@ export class MetricsRecorder {
     let vendor = '';
     let renderer = '';
     let version = '';
-    if (view) {
-      const gl = view.device.gl;
+    const gl = view?.device.gl ?? null;
+    if (gl === null) renderer = 'canvas2d';
+    else {
       const info = gl.getExtension('WEBGL_debug_renderer_info');
       vendor = String(gl.getParameter(info ? info.UNMASKED_VENDOR_WEBGL : gl.VENDOR));
       renderer = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));

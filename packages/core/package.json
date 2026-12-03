@@ -18,6 +18,12 @@
       "development": "./dist/gpu.dev.js",
       "default": "./dist/gpu.js"
     },
+    "./canvas2d": {
+      "types": "./dist/types/canvas2d.d.ts",
+      "bench": "./dist/canvas2d.bench.js",
+      "development": "./dist/canvas2d.dev.js",
+      "default": "./dist/canvas2d.js"
+    },
     "./gutter": {
       "types": "./dist/types/gutter.d.ts",
       "bench": "./dist/gutter.bench.js",
@@ -125,6 +131,7 @@
   },
   "buildEntries": [
     "gpu",
+    "canvas2d",
     "gutter",
     "active-line",
     "brackets",

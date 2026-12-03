@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -220,6 +220,63 @@ const tests: Record<string, () => Promise<void>> = {
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();
     }
+  },
+
+  async canvas2dRenderer() {
+    // §7.4: the Canvas2D renderer draws what the WebGL2 one does (glyph coverage gamma aside).
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const docs: [string, object][] = [
+        ['sample', { doc: SAMPLE }],
+        ['highlight', { doc: SAMPLE, ext: ['js', 'lightSyntax', 'fontStyles'] }],
+        ['dark', { doc: lines(200), theme: { background: '#1e1e1e', foreground: '#d4d4d4' } }],
+      ];
+      for (const [name, opts] of docs) {
+        const gl = await t(ctx, 'create', { ...opts, width: 560, height: 220 });
+        const c2 = await t(ctx, 'create', { ...opts, width: 560, height: 220, top: 240, renderer: 'canvas2d' });
+        check((await t(ctx, 'rendererOf', c2)) === 'canvas2d', 'view did not use the Canvas2D renderer');
+        if (name === 'dark') {
+          for (const v of [gl, c2]) await t(ctx, 'scrollTo', v, 1000.5, 17);
+        }
+        await t(ctx, 'setSel', gl, [[3, 40]]);
+        await t(ctx, 'setSel', c2, [[3, 40]]);
+        const a = await shot(ctx, gl);
+        const b = await shot(ctx, c2);
+        const diff = await t(ctx, 'diff', a, b);
+        check(diff.pctOver32 < 0.5, `${name} dpr${dpr}: Canvas2D differs from WebGL2: ${JSON.stringify(diff)}`);
+        const err = await golden(ctx, `canvas2d-${name}-dpr${dpr}`, b);
+        check(!err, err);
+      }
+      if (dpr === 1) {
+        // Without WebGL2 the view falls back by itself; GPU passes are skipped and only their
+        // fallback2d runs (§7.5.6).
+        const v = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 480, noWebgl2: true, ext: ['sink', 'devicePass'] });
+        check((await t(ctx, 'rendererOf', v)) === 'canvas2d', 'no automatic Canvas2D fallback');
+        await t(ctx, 'edit', v, 0, 0, 'x');
+        const log = await t(ctx, 'extLog');
+        check(JSON.stringify(log.unsupported) === '["device-scoped"]', `renderpassunsupported ${JSON.stringify(log.unsupported)}`);
+        check(log.fallback >= 1 && log.deviceSetups === 0 && log.errors.length === 0, `fallback2d ${log.fallback}×, setupDevice ${log.deviceSetups}×, errors ${JSON.stringify(log.errors)}`);
+        const ink = await t(ctx, 'ink', await shot(ctx, v));
+        check(ink > 0.02, `fallback view drew nothing (ink ${ink})`);
+      }
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async canvas2dScroll() {
+    // Timing is reported, not checked (benchmarks run by hand, §19): a full-page scroll redraw.
+    const ctx = await open(2);
+    const res: Record<string, unknown> = {};
+    for (const renderer of ['webgl2', 'canvas2d']) {
+      const v = await t(ctx, 'create', { doc: lines(100_000), width: 1200, height: 800, renderer });
+      await t(ctx, 'scrollTiming', v, 60, 37);
+      res[renderer] = await t(ctx, 'scrollTiming', v, 300, 37);
+      await t(ctx, 'destroy', v);
+    }
+    console.log(`    scroll frame ms (1200×800 CSS px, DPR 2): ${JSON.stringify(res)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
   },
 
   async glSpyUploads() {

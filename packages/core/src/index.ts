@@ -82,8 +82,10 @@ export { FrameScheduler, IDLE_SLICE_MS, type FrameBudgetGroup, type FrameClient,
 export * from './frame/stats.js';
 
 // Rendering (plan §6, §7)
-export { GlyphAtlas, type AtlasFont } from './render/atlas.js';
+export { GLYPH_COLOR, GlyphAtlas, type AtlasFont } from './render/atlas.js';
 export { GpuDevice, type GpuDeviceOptions } from './render/device.js';
+export { canvas2dRenderer, type Canvas2DFactory, type RenderDevice } from './render/renderer.js';
+export { RECT_FLOATS } from './render/surface.js';
 export { InstanceStreams, MAX_CLASS, MERGE_GAP, MIN_CLASS, STREAM_CELL, STREAM_COUNT, STREAM_FG, STREAM_GLYPH } from './render/instances.js';
 export { Surface } from './render/surface.js';
 
