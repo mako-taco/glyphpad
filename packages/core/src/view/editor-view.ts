@@ -30,6 +30,7 @@ import { cellColumnAt, INFO_INVISIBLE, INFO_MULTI, LineCells, lineColumns, NO_LI
 import { LONG_LINE, LongLineCache, resume } from '../layout/long-lines.js';
 import { ROW_DIRTY, ROW_LONG, ROW_TEXEL_DIRTY } from '../layout/row-table.js';
 import { GpuDevice, type GpuDeviceOptions } from '../render/device.js';
+import { canvas2dRenderer, type RenderDevice } from '../render/renderer.js';
 import { FRAME_BG, FRAME_FG, FrameData, type FrameInfo } from '../render/frame-info.js';
 import type { FrameGraph } from '../gpu/graph.js';
 import { frameGraphModule } from '../render/pass.js';
@@ -103,10 +104,16 @@ export interface EditorViewConfig {
   doc?: string;
   /** Extensions for the state created from `doc` (ignored with `state`). */
   extensions?: Extension;
-  /** A shared GpuDevice (opt-in, §7.6.2). Without it the editor gets a private Device. */
-  gpu?: GpuDevice;
+  /** A shared Device (opt-in, §7.6.2). Without it the editor gets a private Device. */
+  gpu?: RenderDevice;
   /** Options for the private Device. */
   gpuOptions?: GpuDeviceOptions;
+  /**
+   * Renderer of the private Device: 'auto' (default) uses WebGL2 and falls back to Canvas2D when
+   * WebGL2 is unavailable and the initial state has `canvas2d()` from glyphpad/canvas2d (basicSetup
+   * includes it); 'canvas2d' uses that fallback even when WebGL2 works (§7.4).
+   */
+  renderer?: 'auto' | 'webgl2' | 'canvas2d';
   font?: FontOptions;
   theme?: Partial<Theme>;
   scrollbars?: ScrollbarOptions;
@@ -205,12 +212,25 @@ const CTX_IS_WINDOWS = 13;
 const CTX_IS_LINUX = 14;
 const CTX_TAB_FOCUS_MODE = 15;
 
+/** @cold The private Device of a view: WebGL2, or Canvas2D when asked for or when WebGL2 is unavailable (§7.4). */
+function privateDevice(canvas: HTMLCanvasElement, config: EditorViewConfig, state: EditorState): RenderDevice {
+  const fallback = state.facet(canvas2dRenderer);
+  const options = config.gpuOptions ?? {};
+  if (fallback !== null && config.renderer === 'canvas2d') return fallback(options);
+  try {
+    return GpuDevice._private(canvas, options);
+  } catch (e) {
+    if (fallback === null || config.renderer === 'webgl2') throw e;
+    return fallback(options);
+  }
+}
+
 export class EditorView implements FrameClient, IdleTask {
   readonly dom: HTMLDivElement;
   readonly canvas: HTMLCanvasElement;
   readonly stats = new FrameStats();
   readonly scheduler: FrameScheduler;
-  readonly device: GpuDevice;
+  readonly device: RenderDevice;
   readonly surface: Surface;
   state: EditorState;
   metrics: GridMetrics;
@@ -439,8 +459,9 @@ export class EditorView implements FrameClient, IdleTask {
     const dpr = globalThis.devicePixelRatio || 1;
     this.metrics = measureFont(this._font, dpr, dom);
     this._ownsDevice = config.gpu === undefined;
-    this.capabilities = { gpuPasses: config.gpuPasses !== false };
-    this.device = config.gpu ?? GpuDevice._private(canvas, config.gpuOptions);
+    this.device = config.gpu ?? privateDevice(canvas, config, this.state);
+    // Plugin GPU passes need WebGL2; on the Canvas2D renderer only their `fallback2d` runs (§7.5.6).
+    this.capabilities = { gpuPasses: config.gpuPasses !== false && this.device.kind === 'webgl2' };
     this._budget = this.device;
     this.surface = new Surface(this.device, canvas, this.metrics, this.stats.counters);
     this.surface.background = this._theme.background;
@@ -1302,7 +1323,8 @@ export class EditorView implements FrameClient, IdleTask {
     const specs = this.state.facet(gpu.facet);
     if (specs.length === 0 && this._graph === null) return;
     if (this._graph === null) {
-      this._graph = gpu.create(this.device, this.surface, this, this._frame);
+      // A Canvas2D device only reaches the graph's 2D path (capabilities.gpuPasses is false).
+      this._graph = gpu.create(this.device as GpuDevice, this.surface, this, this._frame);
       this.surface.graph = this._graph;
       this.stats._graph = this._graph;
       this._prevFrame = -1;

@@ -3,7 +3,7 @@ import { C_UPLOAD_CELL, C_UPLOAD_RECTS, C_UPLOAD_ROWS } from '../frame/stats.js'
 // Upload counters follow stream order: C_UPLOAD_CELL + stream.
 import { ROW_TEXEL_DIRTY, RowTable } from '../layout/row-table.js';
 import type { AtlasFont, GlyphAtlas } from './atlas.js';
-import type { GpuDevice } from './device.js';
+import type { RenderDevice } from './renderer.js';
 import type { FrameGraph } from '../gpu/graph.js';
 import { InstanceStreams, STREAM_CELL, STREAM_COUNT, STREAM_GLYPH } from './instances.js';
 
@@ -16,11 +16,11 @@ const ROW_TEX_WIDTH = 1024;
 export const RECT_FLOATS = 5;
 
 export class Surface {
-  readonly device: GpuDevice;
+  readonly device: RenderDevice;
   /** The editor's visible canvas. */
   readonly canvas: HTMLCanvasElement;
-  /** 2D context of the visible canvas in shared 'copy' mode. */
-  private readonly _ctx2d: CanvasRenderingContext2D | null;
+  /** 2D context of the visible canvas: shared 'copy' mode presents into it, and the Canvas2D renderer draws into it. */
+  readonly ctx2d: CanvasRenderingContext2D | null;
   atlas: GlyphAtlas;
   /** Atlas generation the rows were built against. */
   atlasGeneration = -1;
@@ -78,11 +78,11 @@ export class Surface {
   /** Called after a context restore, so the owner can schedule a full frame. */
   onRestored: (() => void) | null = null;
 
-  constructor(device: GpuDevice, canvas: HTMLCanvasElement, font: AtlasFont, counters: Float64Array) {
+  constructor(device: RenderDevice, canvas: HTMLCanvasElement, font: AtlasFont, counters: Float64Array) {
     this.device = device;
     this.canvas = canvas;
     this.counters = counters;
-    this._ctx2d = device.shared ? canvas.getContext('2d') : null;
+    this.ctx2d = device.shared || device.gl === null ? canvas.getContext('2d') : null;
     this.atlas = device.acquireAtlas(font);
     this.rectBits = new Uint32Array(this.rects.buffer);
     device._attach(this);
@@ -92,6 +92,7 @@ export class Surface {
   /** @cold */
   private _createGpu(): void {
     const gl = this.device.gl;
+    if (gl === null) return;
     this._buffers = [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()];
     this.glyphVao = gl.createVertexArray();
     gl.bindVertexArray(this.glyphVao);
@@ -159,6 +160,8 @@ export class Surface {
     const rows = this.rows;
     const c = this.counters;
     // Row texels of released and re-assigned slots.
+    // The Canvas2D renderer reads the CPU-side arrays and their dirty state itself.
+    if (gl === null) return;
     for (let s = 0; s < rows.capacity; s++) {
       if ((rows.flags[s]! & ROW_TEXEL_DIRTY) === 0) continue;
       rows.flags[s] = rows.flags[s]! & ~ROW_TEXEL_DIRTY;
@@ -255,7 +258,7 @@ export class Surface {
 
   /** @hot Shared 'copy' mode: copies this Surface's region of the shared canvas to its own canvas. */
   _present(source: HTMLCanvasElement | OffscreenCanvas, _y0: number): void {
-    const ctx = this._ctx2d;
+    const ctx = this.ctx2d;
     if (ctx === null) return;
     ctx.drawImage(source, 0, 0, this.width, this.height, 0, 0, this.width, this.height);
   }
@@ -284,7 +287,7 @@ export class Surface {
   /** @cold */
   destroy(): void {
     const gl = this.device.gl;
-    if (!gl.isContextLost()) {
+    if (gl !== null && !gl.isContextLost()) {
       for (const b of this._buffers) gl.deleteBuffer(b);
       gl.deleteBuffer(this._rectBuffer);
       gl.deleteVertexArray(this.glyphVao);
