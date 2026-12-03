@@ -77,6 +77,8 @@ export class Surface {
   graph: FrameGraph | null = null;
   /** Called after a context restore, so the owner can schedule a full frame. */
   onRestored: (() => void) | null = null;
+  /** Asks the owner for a full redraw (overlay presentation after page layout changes). */
+  onInvalidate: (() => void) | null = null;
   /** Called when the Device's context is lost. */
   onLost: (() => void) | null = null;
 
@@ -84,7 +86,7 @@ export class Surface {
     this.device = device;
     this.canvas = canvas;
     this.counters = counters;
-    this.ctx2d = device.shared || device.gl === null ? canvas.getContext('2d') : null;
+    this.ctx2d = (device.shared && !device.overlay) || device.gl === null ? canvas.getContext('2d') : null;
     this.atlas = device.acquireAtlas(font);
     this.rectBits = new Uint32Array(this.rects.buffer);
     device._attach(this);
