@@ -822,6 +822,7 @@ export class EditorView implements FrameClient, IdleTask {
     _idle(deadline: number): boolean;
     get inputTarget(): HTMLTextAreaElement;
     get isComposing(): boolean;
+    lineAtRow(row: number): number;
     get lineHeight(): number;
     _markLinesChanged(fromB: number, toB: number): void;
     // @internal
@@ -846,6 +847,7 @@ export class EditorView implements FrameClient, IdleTask {
     }): number;
     requestFrame(): void;
     requestLayers(): void;
+    rowOfLine(line: number): number;
     _runFrame(time: number): void;
     // (undocumented)
     readonly scheduler: FrameScheduler;
@@ -1371,6 +1373,9 @@ export interface HandlePoolOptions {
     readonly onResize?: (capacity: number) => void;
     readonly poison?: (index: number) => void;
 }
+
+// @public
+export const hiddenLines: Facet<readonly number[], readonly (readonly number[])[]>;
 
 // @public
 function history_2(config?: HistoryConfig): Extension;

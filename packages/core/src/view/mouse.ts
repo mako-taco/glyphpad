@@ -633,8 +633,8 @@ export class MouseController {
   /** Line under the pointer (clamped to the document). */
   private _line(): number {
     const view = this._view;
-    const line = Math.floor((this._y + view.scrollTop) / view.lineHeight);
-    return line < 0 ? 0 : Math.min(view.state.doc.lineCount - 1, line);
+    const row = Math.floor((this._y + view.scrollTop) / view.lineHeight);
+    return row < 0 ? 0 : Math.min(view.state.doc.lineCount - 1, view.lineAtRow(row));
   }
 
   /** Cell column under the pointer, rounded to the nearest cell edge; may lie past the line end. */

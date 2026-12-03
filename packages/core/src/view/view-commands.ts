@@ -92,7 +92,7 @@ export const viewCommands: readonly CommandInfo[] = [
     if (!a || !(a.line >= 0)) return false;
     const doc = v.state.doc;
     const line = Math.min(doc.lineCount - 1, Math.floor(a.line));
-    const top = line * v.lineHeight;
+    const top = v.rowOfLine(line) * v.lineHeight;
     const h = v.visibleLineCount * v.lineHeight;
     const at = a.align ?? 'center';
     v.scrollTo({ top: at === 'top' ? top : at === 'bottom' ? top + v.lineHeight - h : top - (h - v.lineHeight) / 2 });

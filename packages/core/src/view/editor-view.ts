@@ -57,6 +57,7 @@ import {
   exceptionSink,
   type GutterSpec,
   gutters,
+  hiddenLines,
   inputHandler,
   type LayerSink,
   logException,
@@ -432,7 +433,8 @@ export class EditorView implements FrameClient, IdleTask {
         const m = this.metrics;
         const left = Math.round(s.textX + (col - s.leftCol) * m.cellW - s.fracX) + x;
         if (left < s.textX - w || left >= s.textX + s.textW) return;
-        const top = s.textY + (line - s.topLine) * m.lineH - s.fracY + y;
+        if (this._isHidden(line)) return;
+        const top = s.textY + (this.rowOfLine(line) - s.topLine) * m.lineH - s.fracY + y;
         this._sinkN = this._raw(this._sinkN, this._rectAt(this._sinkN, left | 0, top | 0, w | 0, h | 0, PAL_RAW), color);
       },
     };
@@ -726,7 +728,7 @@ export class EditorView implements FrameClient, IdleTask {
     const col = cellColumnAt(doc, doc.lineStart(line), pos, this.state.tabSize);
     const margin = (options.margin ?? 0) * m.dpr;
     const s = this.surface;
-    const y = line * m.lineH;
+    const y = this.rowOfLine(line) * m.lineH;
     if (options.y === 'center') this._top = y - (s.textH - m.lineH) / 2;
     else if (y - margin < this._top) this._top = y - margin;
     else if (y + m.lineH + margin > this._top + s.textH) this._top = y + m.lineH + margin - s.textH;
@@ -745,7 +747,7 @@ export class EditorView implements FrameClient, IdleTask {
     const line = doc.lineNumberAt(pos);
     const col = cellColumnAt(doc, doc.lineStart(line), pos, this.state.tabSize);
     const left = (this.surface.textX + col * m.cellW - this._left) / m.dpr;
-    const top = (this.surface.textY + line * m.lineH - this._top) / m.dpr;
+    const top = (this.surface.textY + this.rowOfLine(line) * m.lineH - this._top) / m.dpr;
     return { left, top, bottom: top + m.lineH / m.dpr };
   }
 
@@ -754,7 +756,7 @@ export class EditorView implements FrameClient, IdleTask {
     const m = this.metrics;
     const doc = this.state.doc;
     const yDev = coords.y * m.dpr - this.surface.textY + this._top;
-    const line = Math.max(0, Math.min(doc.lineCount - 1, Math.floor(yDev / m.lineH)));
+    const line = Math.max(0, Math.min(doc.lineCount - 1, this.lineAtRow(Math.max(0, Math.floor(yDev / m.lineH)))));
     const xDev = coords.x * m.dpr - this.surface.textX + this._left;
     const col = Math.max(0, Math.round(xDev / m.cellW));
     return posAtCellColumn(doc, line, col, this.state.tabSize);
@@ -820,7 +822,7 @@ export class EditorView implements FrameClient, IdleTask {
   /** First and last line in the text area (the last may be partly visible). */
   get visibleLines(): { readonly from: number; readonly to: number } {
     const top = this.surface.topLine;
-    return { from: top, to: Math.min(this.state.doc.lineCount - 1, top + this.visibleLineCount) };
+    return { from: this.lineAtRow(top), to: Math.min(this.state.doc.lineCount - 1, this.lineAtRow(top + this.visibleLineCount)) };
   }
 
   /** Errors of disabled render passes, by pass id. */
@@ -1259,7 +1261,7 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** @hot */
   private _contentH(): number {
-    return this.state.doc.lineCount * this.metrics.lineH;
+    return this._rowCount() * this.metrics.lineH;
   }
 
   /** @hot */
@@ -1301,6 +1303,7 @@ export class EditorView implements FrameClient, IdleTask {
     if (this.state.config !== this._extConfig) this._syncExtensions(d);
     if (this._plugins.length > 0) this._runPlugins(d);
     if (this._gutters.length > 0) this._checkGutters(d);
+    this._checkHidden(d, time);
     this._collectDecorations(d);
     st.mark(STAGE_UPDATE);
 
@@ -1450,7 +1453,7 @@ export class EditorView implements FrameClient, IdleTask {
     if (this._selFor !== sel || this._selDoc !== this.state.doc) this._cacheSelection();
     const o = sel.main * 6;
     f.mainCursor[0] = s.textX + (this._selGeo[o + 5]! - s.leftCol) * m.cellW - s.fracX;
-    f.mainCursor[1] = s.textY + (this._selGeo[o + 4]! - s.topLine) * m.lineH - s.fracY;
+    f.mainCursor[1] = s.textY + (this.rowOfLine(this._selGeo[o + 4]!) - s.topLine) * m.lineH - s.fracY;
     f.setColor(FRAME_BG, this._theme.background);
     f.setColor(FRAME_FG, this._theme.foreground);
   }
@@ -1620,7 +1623,9 @@ export class EditorView implements FrameClient, IdleTask {
         const nf = cs.mapPos(from, -1);
         rows.from[s] = nf;
         const line = after.lineNumberAt(nf);
-        if (line !== rows.line[s]) {
+        this._rowDoc[s] = line;
+        if (this._hidN > 0) rows.flags[s] = rows.flags[s]! | ROW_DIRTY;
+        else if (line !== rows.line[s]) {
           rows.line[s] = line;
           rows.flags[s] = rows.flags[s]! | ROW_TEXEL_DIRTY;
         }
@@ -1636,6 +1641,115 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** Line end offsets of row slots when laid out (parallel to the row table). */
   private _rowTo = new Int32Array(128);
+  /** Document line of each row slot (the row table's `line` is the visual row). */
+  private _rowDoc = new Int32Array(128);
+
+  // Hidden lines (§9.3, folding): visual rows skip them. `_hid` holds sorted, merged inclusive line
+  // ranges as pairs, and `_hidBefore[i]` the hidden lines in the ranges before range i.
+  private _hidIn: readonly (readonly number[])[] = [];
+  private _hid = new Int32Array(16);
+  private _hidBefore = new Int32Array(9);
+  private _hidN = 0;
+
+  /** @hot Visual row of `line`; a hidden line gets the row of the next visible line. */
+  rowOfLine(line: number): number {
+    const n = this._hidN;
+    if (n === 0) return line;
+    const h = this._hid;
+    // Ranges starting at or before `line`.
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (h[mid * 2]! <= line) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) return line;
+    const end = h[lo * 2 - 1]!;
+    const before = this._hidBefore[lo - 1]!;
+    if (line <= end) return h[lo * 2 - 2]! - before;
+    return line - before - (end - h[lo * 2 - 2]! + 1);
+  }
+
+  /** @hot Document line shown at visual row `row`. */
+  lineAtRow(row: number): number {
+    const n = this._hidN;
+    if (n === 0) return row;
+    const h = this._hid;
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (h[mid * 2]! - this._hidBefore[mid]! <= row) lo = mid + 1;
+      else hi = mid;
+    }
+    return row + this._hidBefore[lo]!;
+  }
+
+  /** @hot Whether `line` is hidden. */
+  private _isHidden(line: number): boolean {
+    return this._hidN > 0 && this.rowOfLine(line) === this.rowOfLine(line + 1);
+  }
+
+  /** @hot Total visual rows. */
+  private _rowCount(): number {
+    return this.state.doc.lineCount - this._hidBefore[this._hidN]!;
+  }
+
+  /** @hot Applies a changed `hiddenLines` facet, keeping the top line in place. */
+  private _checkHidden(d: DirtySet, time: number): void {
+    const v = this.state.facet(hiddenLines);
+    if (v === this._hidIn) return;
+    this._hidIn = v;
+    const m = this.metrics;
+    const topRow = this.surface.topLine;
+    const topLine = this.lineAtRow(topRow);
+    const frac = this._top - topRow * m.lineH;
+    this._setHidden(v);
+    this._top = this.rowOfLine(topLine) * m.lineH + frac;
+    this._animating = false;
+    this.surface.rows.invalidateAll();
+    d.flags |= DIRTY_ALL | DIRTY_SCROLLBARS | DIRTY_SELECTION;
+    this._sample(time);
+  }
+
+  /** @cold Sorts and merges the facet's ranges into `_hid`. */
+  private _setHidden(v: readonly (readonly number[])[]): void {
+    const last = this.state.doc.lineCount - 1;
+    // mem-allow: cold, runs when folds change
+    const pairs: number[][] = [];
+    for (const arr of v) {
+      for (let i = 0; i + 1 < arr.length; i += 2) {
+        const a = Math.max(0, arr[i]!);
+        const b = Math.min(last, arr[i + 1]!);
+        // mem-allow: cold
+        if (b >= a) pairs.push([a, b]);
+      }
+    }
+    pairs.sort((x, y) => x[0]! - y[0]!);
+    if (this._hid.length < pairs.length * 2) {
+      this._hid = new Int32Array(pairs.length * 2);
+      this._hidBefore = new Int32Array(pairs.length + 1);
+    }
+    const h = this._hid;
+    let n = 0;
+    for (const [a, b] of pairs) {
+      if (n > 0 && a! <= h[n * 2 - 1]! + 1) {
+        if (b! > h[n * 2 - 1]!) h[n * 2 - 1] = b!;
+      } else {
+        h[n * 2] = a!;
+        h[n * 2 + 1] = b!;
+        n++;
+      }
+    }
+    let before = 0;
+    for (let i = 0; i < n; i++) {
+      this._hidBefore[i] = before;
+      before += h[i * 2 + 1]! - h[i * 2]! + 1;
+    }
+    this._hidBefore[n] = before;
+    this._hidN = n;
+  }
 
   /** @hot Change visitor: lines in [fromB, toB] of the new document need their width again. */
   _markLinesChanged(fromB: number, toB: number): void {
@@ -2061,8 +2175,8 @@ export class EditorView implements FrameClient, IdleTask {
     const tab = state.tabSize;
     const s = this.surface;
     const m = this.metrics;
-    const first = s.topLine | 0;
-    const last = Math.min(doc.lineCount - 1, first + Math.ceil(s.textH / m.lineH) + 1) | 0;
+    const first = this.lineAtRow(s.topLine) | 0;
+    const last = Math.min(doc.lineCount - 1, this.lineAtRow(s.topLine + Math.ceil(s.textH / m.lineH) + 1)) | 0;
     const from = doc.lineStart(first);
     const to = doc.lineEnd(last);
     const t = styles;
@@ -2131,8 +2245,9 @@ export class EditorView implements FrameClient, IdleTask {
   /** @hot Render layer rectangles (§8.2) for the visible lines. */
   private _layerRects(n: number, under: boolean): number {
     const layers = this._layers;
-    const first = this.surface.topLine | 0;
-    const last = Math.min(this.state.doc.lineCount - 1, first + this.visibleLineCount) | 0;
+    const top = this.surface.topLine;
+    const first = this.lineAtRow(top) | 0;
+    const last = Math.min(this.state.doc.lineCount - 1, this.lineAtRow(top + this.visibleLineCount)) | 0;
     this._sinkN = n;
     for (let i = layers.length - 1; i >= 0; i--) {
       const l = layers[i]!;
@@ -2157,12 +2272,11 @@ export class EditorView implements FrameClient, IdleTask {
     const s = this.surface;
     const rows = s.rows;
     const m = this.metrics;
-    const doc = this.state.doc;
     if ((d.flags & DIRTY_ALL) !== 0 || s.atlasGeneration !== s.atlas.generation) {
       rows.invalidateAll();
       s.atlasGeneration = s.atlas.generation;
     }
-    const lineCount = doc.lineCount;
+    const lineCount = this._rowCount();
     // Independent of the fractional offset, so the window moves only when the top line changes.
     // `| 0` keeps the bounds (and `line`) int32: a double passed to a call that isn't inlined is boxed.
     const visible = (Math.ceil(s.textH / m.lineH) + 1) | 0;
@@ -2176,8 +2290,8 @@ export class EditorView implements FrameClient, IdleTask {
     const cells = this._cells;
     cells.reset();
     let n = 0;
-    for (let line = first; line < end; line++) {
-      const slot = rows.slotOf(line);
+    for (let row = first; row < end; row++) {
+      const slot = rows.slotOf(row);
       const flags = rows.flags[slot]!;
       let dirty = (flags & ROW_DIRTY) !== 0;
       if (!dirty && (flags & ROW_LONG) !== 0) {
@@ -2188,7 +2302,7 @@ export class EditorView implements FrameClient, IdleTask {
       if (n === this._dirtySlots.length) this._growDirty();
       this._dirtySlots[n] = slot;
       this._dirtyStart[n] = cells.count;
-      this._layoutRow(line, slot, flags, viewCols);
+      this._layoutRow(this.lineAtRow(row), slot, flags, viewCols);
       n++;
     }
     this._dirtyStart[n] = cells.count;
@@ -2223,6 +2337,7 @@ export class EditorView implements FrameClient, IdleTask {
     const to = doc.lineEnd(line);
     rows.from[slot] = from;
     this._rowTo[slot] = to;
+    this._rowDoc[slot] = line;
     let colBase = 0;
     if (to - from <= LONG_LINE) {
       scanLine(doc, from, to, tab, 0, 0, 0, INF, INF, to, cells);
@@ -2282,7 +2397,7 @@ export class EditorView implements FrameClient, IdleTask {
       const slot = this._dirtySlots[k]!;
       const c0 = this._dirtyStart[k]!;
       const textCount = this._dirtyStart[k + 1]! - c0;
-      const gn = hasGutters ? this._gutterRow(rows.line[slot]!) : 0;
+      const gn = hasGutters ? this._gutterRow(this._rowDoc[slot]!) : 0;
       const count = textCount + gn;
       let start = rows.instStart[slot]!;
       const old = rows.instCount[slot]!;
@@ -2399,8 +2514,8 @@ export class EditorView implements FrameClient, IdleTask {
     const m = this.metrics;
     const rows = s.rows;
     const g = this._selGeo;
-    const first = s.topLine | 0;
-    const last = (first + Math.ceil(s.textH / m.lineH) + 1) | 0;
+    const first = this.lineAtRow(s.topLine) | 0;
+    const last = this.lineAtRow(s.topLine + Math.ceil(s.textH / m.lineH) + 1) | 0;
     const viewEndCol = (s.leftCol + Math.ceil(s.textW / m.cellW) + 1) | 0;
     for (let i = 0; i < this._selCount; i++) {
       const o = i * 6;
@@ -2417,7 +2532,7 @@ export class EditorView implements FrameClient, IdleTask {
         if (line === tl) c1 = g[o + 3]!;
         else {
           // The line break is selected too: one cell past the line end.
-          const slot = rows.slotOf(line);
+          const slot = rows.slotOf(this.rowOfLine(line));
           const cols = slot >= 0 ? rows.cols[slot]! : -1;
           c1 = cols >= 0 ? cols + 1 : viewEndCol;
         }
@@ -2432,8 +2547,8 @@ export class EditorView implements FrameClient, IdleTask {
     const s = this.surface;
     const m = this.metrics;
     const g = this._selGeo;
-    const first = s.topLine | 0;
-    const last = (first + Math.ceil(s.textH / m.lineH) + 1) | 0;
+    const first = this.lineAtRow(s.topLine) | 0;
+    const last = this.lineAtRow(s.topLine + Math.ceil(s.textH / m.lineH) + 1) | 0;
     const w = Math.max(1, Math.round(2 * m.dpr)) | 0;
     for (let i = 0; i < this._selCount; i++) {
       const line = g[i * 6 + 4]!;
@@ -2496,7 +2611,8 @@ export class EditorView implements FrameClient, IdleTask {
   private _cellRect(n: number, line: number, c0: number, c1: number, w: number, h: number, color: number): number {
     const s = this.surface;
     const m = this.metrics;
-    const y = (s.textY + (line - s.topLine) * m.lineH - s.fracY) | 0;
+    if (this._isHidden(line)) return n;
+    const y = (s.textY + (this.rowOfLine(line) - s.topLine) * m.lineH - s.fracY) | 0;
     const x0 = Math.round(s.textX + (c0 - s.leftCol) * m.cellW - s.fracX) | 0;
     const lo = (s.textX - m.cellW) | 0;
     const hi = (s.textX + s.textW + m.cellW) | 0;
@@ -2600,6 +2716,9 @@ export class EditorView implements FrameClient, IdleTask {
     const a = new Int32Array(n);
     a.set(this._rowTo);
     this._rowTo = a;
+    const b = new Int32Array(n);
+    b.set(this._rowDoc);
+    this._rowDoc = b;
   }
 }
 

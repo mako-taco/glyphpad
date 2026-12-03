@@ -105,6 +105,15 @@ export const vscodeKeymap: readonly Binding[] = [
   b({ mac: 'shift+cmd+z', default: 'ctrl+y' }, 'editor.redo', W),
   b({ linux: 'ctrl+shift+z' }, 'editor.redo', W),
 
+  // Folding (glyphpad/fold)
+  b({ mac: 'alt+cmd+[', default: 'ctrl+shift+[' }, 'fold.fold', W),
+  b({ mac: 'alt+cmd+]', default: 'ctrl+shift+]' }, 'fold.unfold', W),
+  b('mod+k mod+l', 'fold.toggle', W),
+  b('mod+k mod+0', 'fold.foldAll', W),
+  b('mod+k mod+j', 'fold.unfoldAll', W),
+  b('mod+k mod+2', 'fold.foldLevel2', W),
+  b('mod+k mod+3', 'fold.foldLevel3', W),
+
   // Search (glyphpad/search): the panel's inputs publish searchInputFocus
   b('mod+f', 'search.openPanel'),
   b({ mac: 'alt+cmd+f', default: 'ctrl+h' }, 'search.openPanel'),

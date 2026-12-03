@@ -164,6 +164,12 @@ export interface RenderLayer {
 
 export const renderLayer = Facet.define<RenderLayer>({ name: 'renderLayer' });
 
+/**
+ * Lines the view skips (§9.3, folding). Each value is a flat list of inclusive line ranges,
+ * `[from0, to0, from1, to1, …]`; ranges may overlap and come in any order.
+ */
+export const hiddenLines = Facet.define<readonly number[]>({ name: 'hiddenLines' });
+
 /** The style table decoration values index (§3.2): one per page, so ids are valid in every view. */
 export const styles = new StyleTable();
 
