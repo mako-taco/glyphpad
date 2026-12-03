@@ -164,6 +164,10 @@ const H_EXTRA = 2048;
 const RASTER_CAP = 512;
 const RASTER_MS = 1;
 const SMOOTH_MS = 120;
+/** Duration of the eased end of an animated scroll jump: 4 frames at 60 Hz. */
+const JUMP_MS = 4000 / 60;
+/** An animated jump eases over at most this fraction of the text area's height (or width). */
+const JUMP_TAIL = 0.5;
 const FRAME_MS = 1000 / 60;
 const GESTURE_MS = 150;
 /** Time constant of the FrameInfo.scrollVelocity moving average. */
@@ -289,6 +293,13 @@ export class EditorView implements FrameClient, IdleTask {
   private _lastSample = -1e9;
   private _animating = false;
   private _animStart = 0;
+  /** Duration of the running animation: SMOOTH_MS for the wheel, JUMP_MS for a jump. */
+  private _animMs = SMOOTH_MS;
+  /** The scroll position was cut since the last frame: that isn't motion. */
+  private _cut = false;
+  /** An animated jump's progress, 0–1, or -1: its vertical thumb glides from _jumpTop to the target. */
+  private _jumpE = -1;
+  private _jumpTop = 0;
   private _fromTop = 0;
   private _fromLeft = 0;
   private _toTop = 0;
@@ -713,11 +724,7 @@ export class EditorView implements FrameClient, IdleTask {
   /** Scrolls to a position in CSS px; applied on the next frame. */
   scrollTo(pos: { top?: number; left?: number }): void {
     const dpr = this.metrics.dpr;
-    if (pos.top !== undefined) this._top = pos.top * dpr;
-    if (pos.left !== undefined) this._left = pos.left * dpr;
-    this._animating = false;
-    this._dirty.front.flags |= DIRTY_VIEWPORT;
-    this.scheduler.request(this);
+    this._scrollJumpTo(pos.top !== undefined ? pos.top * dpr : this._top, pos.left !== undefined ? pos.left * dpr : this._left);
   }
 
   /** Scrolls so `pos` is visible: `y` 'nearest' (default) or 'center', with `margin` CSS px. */
@@ -729,13 +736,48 @@ export class EditorView implements FrameClient, IdleTask {
     const margin = (options.margin ?? 0) * m.dpr;
     const s = this.surface;
     const y = this.rowOfLine(line) * m.lineH;
-    if (options.y === 'center') this._top = y - (s.textH - m.lineH) / 2;
-    else if (y - margin < this._top) this._top = y - margin;
-    else if (y + m.lineH + margin > this._top + s.textH) this._top = y + m.lineH + margin - s.textH;
+    let top = this._top;
+    let left = this._left;
+    if (options.y === 'center') top = y - (s.textH - m.lineH) / 2;
+    else if (y - margin < top) top = y - margin;
+    else if (y + m.lineH + margin > top + s.textH) top = y + m.lineH + margin - s.textH;
     const x = col * m.cellW;
-    if (x - margin < this._left) this._left = x - margin;
-    else if (x + m.cellW + margin > this._left + s.textW) this._left = x + m.cellW + margin - s.textW;
+    if (x - margin < left) left = x - margin;
+    else if (x + m.cellW + margin > left + s.textW) left = x + m.cellW + margin - s.textW;
+    this._scrollJumpTo(top, left);
+  }
+
+  /**
+   * Moves the scroll position (device px) for scrollTo and scrollIntoView. A jump of more than a line
+   * (cmd+up/down, page keys, go-to-line) cuts to within JUMP_TAIL of the text area from the target
+   * and eases the rest over JUMP_MS, with the vertical thumb gliding the whole way. None of it is
+   * reported as motion (FrameInfo.scrollVelocity stays 0), so passes such as motion blur stay off.
+   * With reduced motion it cuts to the target. A line or less moves directly, as before.
+   */
+  private _scrollJumpTo(top: number, left: number): void {
+    top = this._clampTop(top);
+    left = this._clampLeft(left);
+    const lh = this.metrics.lineH;
     this._animating = false;
+    const farY = Math.abs(top - this._top) > lh;
+    if (farY || Math.abs(left - this._left) > lh) {
+      this._animating = !this._reducedMotion;
+      // Only one axis eases, vertical when it moves far; the other axis cuts.
+      const tail = this._animating ? JUMP_TAIL : 0;
+      const ty = this.surface.textH * tail;
+      const tx = farY ? 0 : this.surface.textW * tail;
+      this._toTop = top;
+      this._toLeft = left;
+      this._jumpTop = this._top;
+      top = this._fromTop = Math.min(top + ty, Math.max(top - ty, this._top));
+      left = this._fromLeft = Math.min(left + tx, Math.max(left - tx, this._left));
+      this._cut = true;
+      this._animMs = JUMP_MS;
+      // Starts on the next frame's clock.
+      this._animStart = -1;
+    }
+    this._top = top;
+    this._left = left;
     this._dirty.front.flags |= DIRTY_VIEWPORT;
     this.scheduler.request(this);
   }
@@ -1118,9 +1160,11 @@ export class EditorView implements FrameClient, IdleTask {
     const s = this.surface;
     const sb = Math.round(this._sbCss * this.metrics.dpr);
     const minThumb = this._minThumbCss * this.metrics.dpr;
+    // During an animated jump the vertical thumb glides the whole way while the text cuts and eases its end.
+    const e = this._jumpE;
     if (axis === DRAG_V) {
       const track = s.height - (this._maxLeft() > 0 ? sb : 0);
-      thumbGeometry(track, s.textH, this._contentH(), this._top, minThumb);
+      thumbGeometry(track, s.textH, this._contentH(), e < 0 ? this._top : this._jumpTop + (this._toTop - this._jumpTop) * e, minThumb);
       return track;
     }
     const track = s.width - (this._maxTop() > 0 ? sb : 0);
@@ -1411,6 +1455,14 @@ export class EditorView implements FrameClient, IdleTask {
     const gap = dt <= 0 || dt > VELOCITY_GAP_MS;
     const step = gap ? FRAME_MS : dt;
     if (gap) v[0] = v[1] = 0;
+    if (this._cut || this._jumpE >= 0) {
+      // A scroll jump, its cut and its eased end (to its last frame), isn't motion: passes such as
+      // motion blur stay off for cmd+up/down, page keys and go-to-line.
+      this._cut = false;
+      this._prevScrollX = sx;
+      this._prevScrollY = sy;
+      v[0] = v[1] = 0;
+    }
     const dx = sx - this._prevScrollX;
     const dy = sy - this._prevScrollY;
     const a = 1 - Math.exp(-step / VELOCITY_TAU_MS);
@@ -1495,18 +1547,23 @@ export class EditorView implements FrameClient, IdleTask {
         // wheel event before every frame (Chrome coalesces them per frame) then never moved at all.
         const dt = time - this._lastSample;
         this._animStart = time - (dt > 0 && dt < SMOOTH_MS ? dt : FRAME_MS);
+        this._animMs = SMOOTH_MS;
         this._animating = true;
       }
       this._wheelX = this._wheelY = this._wheelSmoothX = this._wheelSmoothY = 0;
     }
     this._lastSample = time;
     if (this._animating) {
-      const k = (time - this._animStart) / SMOOTH_MS;
+      // A jump starts one frame back, so its first frame already moves (as the wheel's does).
+      if (this._animStart === -1) this._animStart = time - FRAME_MS;
+      const k = (time - this._animStart) / this._animMs;
       const e = easeOut(k);
       this._top = this._fromTop + (this._toTop - this._fromTop) * e;
       this._left = this._fromLeft + (this._toLeft - this._fromLeft) * e;
       if (k >= 1) this._animating = false;
-    }
+      // Kept on the jump's last frame (e = 1) too, so that frame's step isn't motion either.
+      this._jumpE = this._animMs === JUMP_MS ? e : -1;
+    } else this._jumpE = -1;
     if (this._mouse.active) this._mouse.sample(time);
     if (this._dragPending) {
       this._dragPending = false;

@@ -552,6 +552,35 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.context.close();
   },
 
+  async scrollJumps() {
+    // A programmatic scroll of many lines (cmd+up/down) cuts to near the target and eases the last
+    // 4 frames; none of it is reported as motion, so the motion blur stays off.
+    const ctx = await open(1);
+    const doc = `${lines(2000)}\n${'x'.repeat(4000)}`;
+    const v = await t(ctx, 'create', { doc, width: 560, height: 300, effects: { blur: true } });
+    const { lineH, maxScrollTop } = await t(ctx, 'info', v);
+    type F = { top: number; left: number; vx: number; vy: number; passes: number };
+    const still = (fs: F[]) => fs.every((f) => f.vx === 0 && f.vy === 0 && f.passes === 0);
+    const target = Math.min(maxScrollTop, 500 * lineH);
+    let fs: F[] = await t(ctx, 'scrollJump', v, target, 30);
+    const done = fs.findIndex((f) => f.top === target);
+    const monotonic = fs.every((f, k) => k === 0 || f.top >= fs[k - 1]!.top);
+    check(fs[0]!.top < target && target - fs[0]!.top <= 150 && monotonic && done > 0 && done <= 6, `jump didn't ease its end: ${JSON.stringify(fs.slice(0, 8))}`);
+    check(still(fs), `jump reported motion or blurred: ${JSON.stringify(fs.slice(0, 8))}`);
+    await t(ctx, 'settle');
+    // Far on both axes (cmd+down to the end of a long line): the horizontal cuts, the vertical eases.
+    fs = await t(ctx, 'scrollJump', v, 0, 30, 2000);
+    check(fs[0]!.left === 2000 && fs[0]!.top > 0 && fs.at(-1)!.top === 0 && still(fs), `diagonal jump: ${JSON.stringify(fs.slice(0, 6))}`);
+    await t(ctx, 'settle');
+    // A one-line scroll moves directly and still counts as motion.
+    const top = (await t(ctx, 'info', v)).scrollTop;
+    fs = await t(ctx, 'scrollJump', v, top + lineH, 1);
+    check(fs[0]!.top === top + lineH && fs[0]!.vy > 0, `one-line scroll: ${JSON.stringify(fs)}`);
+    console.log(`    eased end: ${done + 1} frames at 0 px/s, no blur`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
   async motionBlurGolden() {
     // §7.5.7: a fixed scrollVelocity through the benchmark hooks gives a deterministic blur.
     const doc = [SAMPLE, SAMPLE, SAMPLE].join('\n');
