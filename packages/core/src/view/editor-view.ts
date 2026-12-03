@@ -749,9 +749,11 @@ export class EditorView implements FrameClient, IdleTask {
     if (mode !== 'instant') {
       // Cut to the target ('snap') or to within JUMP_TAIL of the text area from it ('animate', which
       // eases the rest); the frame measures motion from where the cut lands.
+      // Only one axis eases, vertical when it moves far, so the blur runs along it and not
+      // diagonally; the other axis cuts.
       const tail = this._animating ? JUMP_TAIL : 0;
       const ty = this.surface.textH * tail;
-      const tx = this.surface.textW * tail;
+      const tx = Math.abs(top - this._top) > lh ? 0 : this.surface.textW * tail;
       this._toTop = top;
       this._toLeft = left;
       top = this._fromTop = Math.min(top + ty, Math.max(top - ty, this._top));

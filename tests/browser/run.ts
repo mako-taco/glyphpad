@@ -365,7 +365,7 @@ const tests: Record<string, () => Promise<void>> = {
     // ScrollJump: a programmatic scroll of many lines either cuts (the blur reads it as motion),
     // eases its end (real motion, so the blur stays), or snaps (no motion, no blur).
     const ctx = await open(1);
-    const doc = lines(2000);
+    const doc = `${lines(2000)}\n${'x'.repeat(4000)}`;
     const v = await t(ctx, 'create', { doc, width: 560, height: 300, effects: { blur: true } });
     const { lineH, maxScrollTop } = await t(ctx, 'info', v);
     let target = Math.min(maxScrollTop, 1000 * lineH);
@@ -384,6 +384,11 @@ const tests: Record<string, () => Promise<void>> = {
     // The cut to the start of the tail isn't motion: the first frame's velocity is the eased step's.
     check(fs[0].vy < 5000, `cut counted as motion: ${fs[0].vy}`);
     const peak = Math.max(...fs.map((f) => f.vy));
+    await t(ctx, 'settle');
+    // Far on both axes (cmd+down to the end of a long line): only the vertical eases, so the blur
+    // runs vertically, not diagonally; the horizontal cuts and isn't counted as motion.
+    fs = await t(ctx, 'scrollJump', v, 'animate', 0, 30, 2000);
+    check(fs[0].left === 2000 && fs.every((f) => f.vx === 0) && fs.some((f) => f.vy < 0), `diagonal jump: ${JSON.stringify(fs.slice(0, 3))}`);
     await t(ctx, 'settle');
     // A one-line scroll moves as before in every mode.
     const top = (await t(ctx, 'info', v)).scrollTop;
