@@ -400,9 +400,9 @@ const tests: Record<string, () => Promise<void>> = {
     const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false, effects: { blur: true, budget: { gpuMs: 100 } } });
     const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
     await t(ctx, 'scrollLoop', v, 1500, 37);
-    await t(ctx, 'optimizeAll', v);
+    // The first per-pass GPU timing deoptimizes the code that stores it, so optimize after one has landed.
+    for (let k = 0; k < 40 && !(await t(ctx, 'passInfo', v)).passes.some((p: any) => p.gpuUs >= 0); k++) await t(ctx, 'scrollLoop', v, 50, 37);
     await t(ctx, 'scrollLoop', v, 300, 37);
-    // Per-pass GPU timings first land after the warm-up, deoptimizing the code that stores them once.
     const optimized = await t(ctx, 'optimizeAll', v);
     await t(ctx, 'scrollLoop', v, 300, 37);
     const info = await t(ctx, 'passInfo', v);
