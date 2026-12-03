@@ -22,6 +22,8 @@ export interface RenderDevice extends FrameBudgetGroup {
   readonly surfaceCount: number;
   acquireAtlas(font: AtlasFont): GlyphAtlas;
   releaseAtlas(atlas: GlyphAtlas): void;
+  /** This Device, or one with the same options that has room for another Surface (§7.6.4). */
+  _room(): RenderDevice;
   _attach(surface: Surface): void;
   _detach(surface: Surface): void;
   /** Renders one Surface (frame stage 7). */

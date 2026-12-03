@@ -226,6 +226,8 @@ export interface Canvas2DDeviceOptions {
   budgetMs?: number;
   /** Glyph atlas page cap (default 4 private, 8 shared). */
   maxAtlasPages?: number;
+  /** Surfaces per shared Device (default 64), as for `GpuDevice`. */
+  maxSurfacesPerDevice?: number;
 }
 
 export class Canvas2DDevice implements RenderDevice {
@@ -246,9 +248,12 @@ export class Canvas2DDevice implements RenderDevice {
   private readonly _tints = new Map<GlyphAtlas, TintCache>();
   private readonly _rowCaches = new Map<Surface, RowCache>();
   private _destroyed = false;
+  private _next: Canvas2DDevice | null = null;
+  private readonly _options: Canvas2DDeviceOptions;
 
   private constructor(shared: boolean, options: Canvas2DDeviceOptions) {
     this.shared = shared;
+    this._options = options;
     this.budgetMs = options.budgetMs ?? 6;
     this.maxAtlasPages = options.maxAtlasPages ?? (shared ? 8 : 4);
   }
@@ -261,6 +266,13 @@ export class Canvas2DDevice implements RenderDevice {
   /** @cold The private Device of one editor. */
   static _private(options: Canvas2DDeviceOptions = {}): Canvas2DDevice {
     return new Canvas2DDevice(false, options);
+  }
+
+  /** @cold This Device, or the next one when this one has `maxSurfacesPerDevice` Surfaces. */
+  _room(): Canvas2DDevice {
+    if (!this.shared || this.surfaces.length < (this._options.maxSurfacesPerDevice ?? 64)) return this;
+    if (this._next === null || this._next._destroyed) this._next = new Canvas2DDevice(true, this._options);
+    return this._next._room();
   }
 
   get surfaceCount(): number {

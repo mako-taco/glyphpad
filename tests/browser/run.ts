@@ -305,6 +305,37 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.context.close();
   },
 
+  // §7.6.4: 50 editors on shared Devices of at most 25 Surfaces each. A context loss reaches only
+  // one Device's 25 editors, and their restore is spread over frames under the device budget.
+  async manySurfacesContextLoss() {
+    const ctx = await open(1, 1000, 1400);
+    check(await t(ctx, 'groupShares'), 'GpuDevice.create({ group }) does not share by group');
+    const ids: number[] = [];
+    for (let k = 0; k < 50; k++) {
+      ids.push(await t(ctx, 'create', { doc: SAMPLE, width: 196, height: 136, left: (k % 5) * 200, top: Math.floor(k / 5) * 140, shared: true, sharedOptions: { maxSurfacesPerDevice: 25 } }));
+    }
+    await t(ctx, 'settle');
+    check((await t(ctx, 'deviceCount', ids)) === 2, `50 views on ${await t(ctx, 'deviceCount', ids)} Devices, expected 2`);
+    const first = ids.slice(0, 25);
+    const second = ids.slice(25);
+    check((await t(ctx, 'deviceCount', first)) === 1, 'the first 25 views are not on one Device');
+    const before = await shot(ctx, ids[3]!);
+    await t(ctx, 'loseContext', ids[3]);
+    await ctx.page.waitForFunction((i) => (window as any).t.contextLost(i), ids[3]);
+    check(!(await t(ctx, 'contextLost', ids[30])), 'the loss reached the other Device');
+    const { counts, left } = await t(ctx, 'restoreAndTrack', first);
+    console.log(`    restore of 25 Surfaces over ${counts.length} frames: ${counts.join(' ')}`);
+    check(left === 0, `${left} views did not restore`);
+    check(Math.max(...counts) < 25, 'every Surface restored in one frame');
+    await t(ctx, 'settle');
+    const after = await shot(ctx, ids[3]!);
+    const d = await t(ctx, 'diff', before, after);
+    check(d.pctOver32 < 0.5, `render after restore differs: ${JSON.stringify(d)}`);
+    check((await t(ctx, 'deviceCount', second)) === 1, 'the second Device changed');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
   async canvas2dScroll() {
     // Timing is reported, not checked (benchmarks run by hand, §19): a full-page scroll redraw.
     const ctx = await open(2);

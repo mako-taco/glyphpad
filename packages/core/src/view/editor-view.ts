@@ -468,7 +468,7 @@ export class EditorView implements FrameClient, IdleTask {
     const dpr = globalThis.devicePixelRatio || 1;
     this.metrics = measureFont(this._font, dpr, dom);
     this._ownsDevice = config.gpu === undefined;
-    this.device = config.gpu ?? privateDevice(canvas, config, this.state);
+    this.device = config.gpu?._room() ?? privateDevice(canvas, config, this.state);
     // Plugin GPU passes need WebGL2; on the Canvas2D renderer only their `fallback2d` runs (§7.5.6).
     this.capabilities = { gpuPasses: config.gpuPasses !== false && this.device.kind === 'webgl2' };
     this._budget = this.device;
@@ -856,7 +856,7 @@ export class EditorView implements FrameClient, IdleTask {
       this._passEmit('contextlost', '');
       const d = this.device as GpuDevice;
       const factory = this.state.facet(canvas2dRenderer);
-      if (d.failed && factory !== null) this._fallBack((d.fallback ??= factory({ shared: d.shared })));
+      if (d.failed && factory !== null) this._fallBack((d.fallback ??= factory({ shared: d.shared }))._room());
     };
     return s;
   }
