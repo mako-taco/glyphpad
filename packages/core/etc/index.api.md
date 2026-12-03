@@ -1223,6 +1223,7 @@ export class GlyphAtlas {
 
 // @public (undocumented)
 export class GpuDevice implements RenderDevice {
+    protected constructor(canvas: HTMLCanvasElement | OffscreenCanvas, shared: boolean, options: GpuDeviceOptions, attrs?: WebGLContextAttributes);
     acquireAtlas(font: AtlasFont): GlyphAtlas;
     // (undocumented)
     _attach(surface: Surface): void;
@@ -1248,6 +1249,7 @@ export class GpuDevice implements RenderDevice {
     // (undocumented)
     readonly maxAtlasPages: number;
     passCaps: PassCaps;
+    protected _place(surface: Surface): number;
     static _private(canvas: HTMLCanvasElement, options?: GpuDeviceOptions): GpuDevice;
     readonly _programs: Map<string, SharedProgram>;
     // (undocumented)
@@ -1269,6 +1271,7 @@ export class GpuDevice implements RenderDevice {
     get surfaceCount(): number;
     // (undocumented)
     readonly surfaces: Surface[];
+    protected _x0: number;
 }
 
 // @public (undocumented)
@@ -2064,6 +2067,7 @@ export interface RenderDevice extends FrameBudgetGroup {
     _invalidateState(): void;
     readonly kind: 'webgl2' | 'canvas2d';
     readonly lost: boolean;
+    readonly overlay?: boolean;
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
@@ -2559,6 +2563,7 @@ export class Surface {
     height: number;
     // (undocumented)
     leftCol: number;
+    onInvalidate: (() => void) | null;
     onLost: (() => void) | null;
     onRestored: (() => void) | null;
     _pointRects(gl: WebGL2RenderingContext, first: number): void;

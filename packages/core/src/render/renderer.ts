@@ -13,6 +13,8 @@ export interface RenderDevice extends FrameBudgetGroup {
   readonly kind: 'webgl2' | 'canvas2d';
   /** The WebGL2 context, or null for the Canvas2D renderer. */
   readonly gl: WebGL2RenderingContext | null;
+  /** Overlay presentation (§7.6.3): Surfaces draw into one page-wide canvas, not their own. */
+  readonly overlay?: boolean;
   /** The context is lost (WebGL only); Surfaces keep their model and input. */
   readonly lost: boolean;
   /** Device frame counter. */

@@ -470,7 +470,7 @@ export class EditorView implements FrameClient, IdleTask {
     this._ownsDevice = config.gpu === undefined;
     this.device = config.gpu?._room() ?? privateDevice(canvas, config, this.state);
     // Plugin GPU passes need WebGL2; on the Canvas2D renderer only their `fallback2d` runs (§7.5.6).
-    this.capabilities = { gpuPasses: config.gpuPasses !== false && this.device.kind === 'webgl2' };
+    this.capabilities = { gpuPasses: config.gpuPasses !== false && this.device.kind === 'webgl2' && !this.device.overlay };
     this._budget = this.device;
     this.surface = this._newSurface(canvas);
     const doc = this.state.doc;
@@ -847,10 +847,13 @@ export class EditorView implements FrameClient, IdleTask {
     const s = new Surface(this.device, canvas, this.metrics, this.stats.counters);
     s.background = this._theme.background;
     s.gamma = this._theme.gamma;
-    s.onRestored = () => {
-      this._passEmit('contextrestored', '');
+    s.onInvalidate = () => {
       this._dirty.front.flags |= DIRTY_ALL | DIRTY_SIZE | DIRTY_SCROLLBARS;
       this.scheduler.request(this);
+    };
+    s.onRestored = () => {
+      this._passEmit('contextrestored', '');
+      s.onInvalidate!();
     };
     s.onLost = () => {
       this._passEmit('contextlost', '');
@@ -880,9 +883,7 @@ export class EditorView implements FrameClient, IdleTask {
     self.canvas = canvas;
     self.capabilities = { gpuPasses: false };
     (this as { _budget: FrameBudgetGroup })._budget = device;
-    self.surface = this._newSurface(canvas);
-    this._dirty.front.flags |= DIRTY_ALL | DIRTY_SIZE | DIRTY_SCROLLBARS;
-    this.scheduler.request(this);
+    (self.surface = this._newSurface(canvas)).onInvalidate!();
   }
 
   /** Asks for a frame (for example after changing something the view reads). */

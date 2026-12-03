@@ -24,6 +24,12 @@
       "development": "./dist/canvas2d.dev.js",
       "default": "./dist/canvas2d.js"
     },
+    "./overlay": {
+      "types": "./dist/types/overlay.d.ts",
+      "bench": "./dist/overlay.bench.js",
+      "development": "./dist/overlay.dev.js",
+      "default": "./dist/overlay.js"
+    },
     "./stats": {
       "types": "./dist/types/stats.d.ts",
       "bench": "./dist/stats.bench.js",
@@ -139,6 +145,7 @@
     "gpu",
     "canvas2d",
     "stats",
+    "overlay",
     "gutter",
     "active-line",
     "brackets",

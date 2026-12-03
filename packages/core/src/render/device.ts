@@ -15,7 +15,7 @@ import type { Surface } from './surface.js';
 export interface GpuDeviceOptions {
   /** One Device for many editors (opt-in). Defaults to false. */
   shared?: boolean;
-  /** Shared-mode presentation; 'copy' is the only one implemented (overlay is later work). */
+  /** Shared-mode presentation (§7.6.3): 'copy' here; 'overlay' is `OverlayDevice` from glyphpad/overlay. */
   presentation?: 'copy';
   /** CPU budget per frame across this Device's Surfaces, in shared mode. Default 6 ms. */
   budgetMs?: number;
@@ -120,14 +120,17 @@ export class GpuDevice implements RenderDevice {
   private readonly _uniforms = new Float32Array(4);
   private readonly _wrap: ((gl: WebGL2RenderingContext) => WebGL2RenderingContext) | null;
 
-  private constructor(canvas: HTMLCanvasElement | OffscreenCanvas, shared: boolean, options: GpuDeviceOptions) {
+  /** Horizontal offset of the Surface being drawn in the Device's canvas (overlay presentation). */
+  protected _x0 = 0;
+
+  protected constructor(canvas: HTMLCanvasElement | OffscreenCanvas, shared: boolean, options: GpuDeviceOptions, attrs = CONTEXT_ATTRS) {
     this.canvas = canvas;
     this.shared = shared;
     this.budgetMs = options.budgetMs ?? 6;
     this.maxAtlasPages = options.maxAtlasPages ?? (shared ? 8 : 4);
     this._wrap = options.wrapContext ?? null;
     this._options = options;
-    const gl = canvas.getContext('webgl2', CONTEXT_ATTRS) as WebGL2RenderingContext | null;
+    const gl = canvas.getContext('webgl2', attrs) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = this._wrap ? this._wrap(gl) : gl;
     this._init();
@@ -272,15 +275,7 @@ export class GpuDevice implements RenderDevice {
     const gl = this.gl;
     const w = surface.width;
     const h = surface.height;
-    let y0 = 0;
-    if (this.shared) {
-      const c = this.canvas;
-      if (c.width < w || c.height < h) {
-        c.width = Math.max(c.width, w);
-        c.height = Math.max(c.height, h);
-      }
-      y0 = c.height - h;
-    }
+    const y0 = this._place(surface);
     const g = surface.graph;
     if (g === null || !g.any) {
       // The default (§7.5.1): straight to the canvas, no offscreen target.
@@ -314,14 +309,27 @@ export class GpuDevice implements RenderDevice {
     if (this.shared) surface._present(this.canvas, y0);
   }
 
+  /** @hot Where `surface` is drawn in the Device's canvas: sets `_x0`, returns the GL y of its bottom edge. */
+  protected _place(surface: Surface): number {
+    if (!this.shared) return 0;
+    const c = this.canvas;
+    const w = surface.width;
+    const h = surface.height;
+    if (c.width < w || c.height < h) {
+      c.width = Math.max(c.width, w);
+      c.height = Math.max(c.height, h);
+    }
+    return c.height - h;
+  }
+
   /** @hot The state the core's draws rely on, re-applied after plugin passes (§7.5.2). */
   private _state(y0: number, w: number, h: number): void {
     const gl = this.gl;
-    gl.viewport(0, y0, w, h);
+    gl.viewport(this._x0, y0, w, h);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(0, y0, w, h);
+    gl.scissor(this._x0, y0, w, h);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
@@ -332,11 +340,11 @@ export class GpuDevice implements RenderDevice {
     const w = surface.width;
     const h = surface.height;
     const counters = surface.counters;
-    gl.viewport(0, y0, w, h);
+    gl.viewport(this._x0, y0, w, h);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(0, y0, w, h);
+    gl.scissor(this._x0, y0, w, h);
     const bg = surface.background;
     gl.clearColor(((bg >>> 24) & 255) / 255, ((bg >>> 16) & 255) / 255, ((bg >>> 8) & 255) / 255, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -345,8 +353,9 @@ export class GpuDevice implements RenderDevice {
     if (g !== null && g.runScene(STAGE_SCENE_BG, y0) > 0) this._state(y0, w, h);
 
     const textScissorY = y0 + h - surface.textY - surface.textH;
+    const tx = this._x0 + surface.textX;
     if (surface.underRects > 0) {
-      gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
+      gl.scissor(tx, textScissorY, surface.textW, surface.textH);
       this._rects(surface, w, h, 0, surface.underRects, counters);
     }
 
@@ -377,20 +386,20 @@ export class GpuDevice implements RenderDevice {
       gl.uniform1f(p.uPad, atlas.pad);
       gl.uniform1fv(p.uGamma, u, 2, 1);
       gl.uniform1i(p.uGutter, 0);
-      gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
+      gl.scissor(tx, textScissorY, surface.textW, surface.textH);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.streams.top);
       counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
       if (surface.gutterX >= 0) {
         gl.uniform1i(p.uGutter, 1);
         gl.uniform2f(p.uOrigin, surface.gutterX, surface.textY);
-        gl.scissor(0, textScissorY, surface.textX, surface.textH);
+        gl.scissor(this._x0, textScissorY, surface.textX, surface.textH);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.streams.top);
         counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
       }
     }
     if (g !== null && g.runScene(STAGE_SCENE_TEXT, y0) > 0) this._state(y0, w, h);
     if (surface.textRects > 0) {
-      gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
+      gl.scissor(tx, textScissorY, surface.textW, surface.textH);
       this._rects(surface, w, h, surface.underRects, surface.textRects, counters);
     }
     if (g !== null && g.runScene(STAGE_SCENE_OVERLAY, y0) > 0) this._state(y0, w, h);
@@ -401,7 +410,7 @@ export class GpuDevice implements RenderDevice {
     const overEnd = surface.underRects + surface.textRects;
     if (surface.rectCount <= overEnd) return;
     const gl = this.gl;
-    gl.scissor(0, y0, surface.width, surface.height);
+    gl.scissor(this._x0, y0, surface.width, surface.height);
     this._rects(surface, surface.width, surface.height, overEnd, surface.rectCount - overEnd, surface.counters);
   }
 
