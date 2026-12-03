@@ -514,6 +514,7 @@ const api = {
       scrollLeft: v.scrollLeft,
       maxScrollTop: v.maxScrollTop,
       contentColumns: v.contentColumns,
+      lineCount: v.state.doc.lineCount,
       cellW: v.metrics.cellW,
       lineH: v.metrics.lineH,
       dpr: v.metrics.dpr,
@@ -776,6 +777,17 @@ const api = {
   edit(i, from, to, insert) {
     views[i].dispatch({ changes: { from, to, insert } });
     return settle();
+  },
+  /** Dispatches each transaction spec in turn with no frame or idle work between them, then settles. */
+  dispatchAll(i, specs) {
+    for (const spec of specs) views[i].dispatch(spec);
+    return settle();
+  },
+  lineStart(i, line) {
+    return views[i].state.doc.lineStart(line);
+  },
+  lineEnd(i, line) {
+    return views[i].state.doc.lineEnd(line);
   },
   focus(i) {
     views[i].focus();

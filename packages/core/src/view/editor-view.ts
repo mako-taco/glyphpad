@@ -159,6 +159,8 @@ export interface FrameHold {
 const INF = NO_LIMIT;
 const EMPTY_ERRORS: ReadonlyMap<string, string> = new Map();
 const WIDTH_UNKNOWN = 0xffffffff;
+/** `_widthLine` when no scan is pending, and `_widthEnd` for "to the end of the document". */
+const WIDTH_ALL = 0x7fffffff;
 const H_BLOCK = 1024;
 const H_EXTRA = 2048;
 const RASTER_CAP = 512;
@@ -321,6 +323,14 @@ export class EditorView implements FrameClient, IdleTask {
   private _maxCols = 0;
   private _maxLine = -1;
   private _widthLine = 0;
+  /**
+   * The idle width scan covers lines [_widthLine, _widthEnd): past _widthEnd every width is known.
+   * Without the end, an edit in the middle of a huge document made the scan walk every later line
+   * again (a line-table lookup each) on every keystroke.
+   */
+  private _widthEnd = WIDTH_ALL;
+  /** The document `_markLinesChanged` reads positions in (set per change set by `_viewUpdate`). */
+  private _markDoc: TextBuffer | null = null;
   private _widthsChanged = false;
   private readonly _upload = new Float64Array(2);
   private readonly _listeners: Record<ViewEvent, ViewListener[]> & { contextmenu: ContextMenuListener[] } = {
@@ -633,6 +643,7 @@ export class EditorView implements FrameClient, IdleTask {
     this._maxCols = 0;
     this._maxLine = -1;
     this._widthLine = 0;
+    this._widthEnd = WIDTH_ALL;
     const d = this._dirty.front;
     d.clear();
     d.flags |= DIRTY_ALL | DIRTY_SCROLLBARS | DIRTY_VIEWPORT;
@@ -1690,6 +1701,12 @@ export class EditorView implements FrameClient, IdleTask {
       }
       this._longLines.mapChanges(cs, after);
       this._lineTable.applyChanges(cs, before);
+      const we = this._widthEnd;
+      this._widthEnd = we >= before.lineCount ? (we === WIDTH_ALL ? WIDTH_ALL : after.lineCount) : after.lineNumberAt(cs.mapPos(before.lineStart(we), 1));
+      // So do the longest line's index and the scan's end (lines inserted or deleted above them).
+      const ml = this._maxLine;
+      if (ml >= 0) this._maxLine = ml < before.lineCount ? after.lineNumberAt(cs.mapPos(before.lineStart(ml), 1)) : -1;
+      this._markDoc = after;
       cs.iterChanges(this._markChanged);
     }
     rows.rebuildWindow();
@@ -1810,14 +1827,31 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** @hot Change visitor: lines in [fromB, toB] of the new document need their width again. */
   _markLinesChanged(fromB: number, toB: number): void {
-    const doc = this.state.doc;
+    // The document right after this change set: with several transactions in one frame, positions
+    // of an earlier one don't index the final document.
+    const doc = this._markDoc ?? this.state.doc;
     const a = doc.lineNumberAt(Math.min(fromB, doc.length));
     const b = doc.lineNumberAt(Math.min(toB, doc.length));
     for (let l = a; l <= b && l < this._lineTable.lineCount; l++) {
-      if (l === this._maxLine) this._maxStale();
+      if (l === this._maxLine) {
+        // Editing the longest line: measure it now. Only when it got shorter can another line be the
+        // longest, which takes a full rescan (typing at the end of the longest line used to rescan
+        // the whole document on every keystroke).
+        const from = doc.lineStart(l);
+        const to = doc.lineEnd(l);
+        const cols = to - from <= LONG_LINE ? lineColumns(doc, from, to, this.state.tabSize) : -1;
+        if (cols >= this._maxCols) {
+          if (cols > this._maxCols) this._widthsChanged = true;
+          this._maxCols = cols;
+          this._widths.set(l, cols);
+          continue;
+        }
+        this._maxStale();
+      }
       this._widths.set(l, WIDTH_UNKNOWN);
     }
     if (a < this._widthLine) this._widthLine = a;
+    if (b + 1 > this._widthEnd) this._widthEnd = b + 1;
     this.scheduler.requestIdle(this);
   }
 
@@ -1826,6 +1860,7 @@ export class EditorView implements FrameClient, IdleTask {
     this._maxCols = 0;
     this._maxLine = -1;
     this._widthLine = 0;
+    this._widthEnd = WIDTH_ALL;
   }
 
   // --- Extensions -------------------------------------------------------------------------------
@@ -2728,12 +2763,15 @@ export class EditorView implements FrameClient, IdleTask {
     if (this._destroyed) return false;
     const doc: TextBuffer = this.state.doc;
     const tab = this.state.tabSize;
-    const n = Math.min(doc.lineCount, this._lineTable.lineCount);
+    const n = Math.min(doc.lineCount, this._lineTable.lineCount, this._widthEnd);
     const before = this._maxCols;
     while (this._widthLine < n) {
       if ((this._widthLine & 63) === 0 && performance.now() > deadline) break;
       const line = this._widthLine;
-      if (this._widths.get(line) !== WIDTH_UNKNOWN) {
+      const known = this._widths.get(line);
+      if (known !== WIDTH_UNKNOWN) {
+        // Known widths still count: after the longest line shrinks, the rescan finds the next one.
+        if (known > this._maxCols) this._noteWidth(line, known);
         this._widthLine++;
         continue;
       }
@@ -2755,7 +2793,10 @@ export class EditorView implements FrameClient, IdleTask {
       this._dirty.front.flags |= DIRTY_SCROLLBARS;
       this.scheduler.request(this);
     }
-    return this._widthLine < n;
+    if (this._widthLine < n) return true;
+    this._widthLine = WIDTH_ALL;
+    this._widthEnd = 0;
+    return false;
   }
 
   /** @cold */
