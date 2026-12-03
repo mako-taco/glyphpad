@@ -66,6 +66,9 @@ export const vscodeKeymap: readonly Binding[] = [
   b({ mac: 'shift+alt+cmd+right', default: 'ctrl+shift+alt+right' }, 'editor.boxSelectRight', T),
   b({ mac: 'shift+alt+cmd+pageup', default: 'ctrl+shift+alt+pageup' }, 'editor.boxSelectPageUp', T),
   b({ mac: 'shift+alt+cmd+pagedown', default: 'ctrl+shift+alt+pagedown' }, 'editor.boxSelectPageDown', T),
+  // Smart select (syntax tree, M7).
+  b({ mac: 'ctrl+shift+cmd+right', default: 'shift+alt+right' }, 'editor.expandSelection', T),
+  b({ mac: 'ctrl+shift+cmd+left', default: 'shift+alt+left' }, 'editor.shrinkSelection', T),
   b('mod+u', 'editor.undoSelection', T),
   b('mod+shift+u', 'editor.redoSelection', T),
   b('escape', 'editor.cancel', T),
