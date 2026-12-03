@@ -42,10 +42,16 @@ export const SYNC_MS = 3;
 const PARSE_AHEAD = 2048;
 /**
  * How far past the viewport the idle clock parses. Beyond it a huge document isn't reparsed after
- * every edit (each reparse rebuilds the top-level node lists, which is garbage proportional to the
- * document); `ensureSyntaxTree` parses further on demand.
+ * an edit (each reparse rebuilds the top-level node lists, which costs time and garbage in
+ * proportion to the parsed length); `ensureSyntaxTree` parses further on demand.
  */
-export const IDLE_PARSE_AHEAD = 1_000_000;
+export const IDLE_PARSE_AHEAD = 262_144;
+/**
+ * While edits keep coming, the idle clock parses only as far as the highlighted window; the parse
+ * ahead of it waits until no edit has arrived for this many ms. Otherwise every keystroke reparses
+ * IDLE_PARSE_AHEAD characters that the next keystroke throws away.
+ */
+export const TYPING_PAUSE_MS = 300;
 /**
  * When the viewport starts this far past the parsed part, the view parses the visible lines on
  * their own (as top-level code) to color them now, until the main parse catches up.
@@ -451,6 +457,13 @@ class LezerHighlight implements IdleTask {
   /** The last build stopped where the tree ended, short of the window. */
   private _wasPartial = false;
   private readonly _highlighter = new TreeHighlighter((from, to, scope) => this.window.add(from, to, scopes.intern(scope)));
+  /** Host time of the last document change, and the timer that resumes the parse ahead after it. */
+  private _lastEdit = -Infinity;
+  private _pauseTimer = 0;
+  private readonly _resume = (): void => {
+    this._pauseTimer = 0;
+    if (!this._dead && this._wantsIdle()) this._view.scheduler.requestIdle(this);
+  };
 
   constructor(
     private readonly _view: EditorView,
@@ -469,6 +482,7 @@ class LezerHighlight implements IdleTask {
     if (cx === undefined) return;
     if (u.docChanged) {
       for (let i = 0; i < u.transactions.length; i++) this.window.map(u.transactions[i]!.changes);
+      this._lastEdit = this._view.scheduler.host.now();
     }
     const themed = this.window.themeChanged(u.state);
     this._cx = cx;
@@ -482,6 +496,8 @@ class LezerHighlight implements IdleTask {
 
   destroy(): void {
     this._dead = true;
+    if (this._pauseTimer !== 0) this._view.scheduler.host.clearTimer(this._pauseTimer);
+    this._pauseTimer = 0;
   }
 
   /** Idle clock: advances the parse; rebuilds the window once the tree covers it. */
@@ -492,7 +508,17 @@ class LezerHighlight implements IdleTask {
     TokenWindow.range(this._view, this._range);
     // The window first, then up to IDLE_PARSE_AHEAD past it.
     const ahead = this._range[1]! + IDLE_PARSE_AHEAD;
-    const upto = cx.treeLen < this._range[1]! ? this._range[1]! : ahead;
+    // Once the window is covered, the parse ahead of it waits for a pause in typing.
+    let deferAhead = false;
+    if (cx.treeLen >= this._range[1]!) {
+      const host = this._view.scheduler.host;
+      const quiet = host.now() - this._lastEdit;
+      if (quiet < TYPING_PAUSE_MS) {
+        deferAhead = true;
+        if (this._pauseTimer === 0) this._pauseTimer = host.setTimer(this._resume, Math.ceil(TYPING_PAUSE_MS - quiet));
+      }
+    }
+    const upto = cx.treeLen < this._range[1]! || deferAhead ? this._range[1]! : ahead;
     const covered = cx.work(until, upto);
     if (this.window.stale || this.window.needs(this._view) || this._wasPartial) {
       if (this._covers()) {
@@ -502,6 +528,7 @@ class LezerHighlight implements IdleTask {
         this._view.requestFrame();
       }
     }
+    if (deferAhead) return false;
     return !covered || upto < ahead;
   }
 

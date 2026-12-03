@@ -15,7 +15,7 @@ import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 // Syntax highlighting (M7): subpath bundles and Lezer through the page's import map.
-import { lezer } from 'glyphpad/lang-lezer';
+import { lezer, syntaxTree } from 'glyphpad/lang-lezer';
 import { textmate, textmatePlugin } from 'glyphpad/lang-textmate';
 import { canvas2d } from 'glyphpad/canvas2d';
 import { OverlayDevice } from 'glyphpad/overlay';
@@ -782,6 +782,10 @@ const api = {
   dispatchAll(i, specs) {
     for (const spec of specs) views[i].dispatch(spec);
     return settle();
+  },
+  /** How far the syntax tree of view `i`'s state is parsed. */
+  treeLen(i) {
+    return syntaxTree(views[i].state).length;
   },
   lineStart(i, line) {
     return views[i].state.doc.lineStart(line);

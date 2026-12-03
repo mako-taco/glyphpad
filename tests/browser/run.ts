@@ -1637,6 +1637,34 @@ const tests: Record<string, () => Promise<void>> = {
     }
   },
 
+  async parseAheadPause() {
+    // While edits keep coming, the Lezer adapter parses only the highlighted window; the parse ahead
+    // of it (IDLE_PARSE_AHEAD) resumes once typing pauses for TYPING_PAUSE_MS.
+    const ctx = await open(1);
+    const block = 'function f(a, b) {\n  const s = "text";\n  return a + b; // sum\n}\n';
+    const doc = block.repeat(Math.ceil(600_000 / block.length));
+    const v = await t(ctx, 'create', { doc, width: 560, height: 220, ext: ['js'] });
+    const full = await t(ctx, 'treeLen', v);
+    check(full >= 262_144, `initial parse ahead reached ${full}`);
+    await t(ctx, 'edit', v, 10, 10, 'x');
+    await t(ctx, 'step', 3);
+    await t(ctx, 'settle');
+    const typing = await t(ctx, 'treeLen', v);
+    check(typing > 0 && typing < 65_536, `while typing the tree reached ${typing}`);
+    // Each keystroke restarts the pause.
+    await t(ctx, 'step', 12);
+    await t(ctx, 'edit', v, 11, 11, 'y');
+    await t(ctx, 'step', 12);
+    await t(ctx, 'settle');
+    check((await t(ctx, 'treeLen', v)) < 65_536, `the pause didn't restart after a keystroke: ${await t(ctx, 'treeLen', v)}`);
+    await t(ctx, 'step', 12);
+    await t(ctx, 'settle');
+    const after = await t(ctx, 'treeLen', v);
+    check(after >= 262_144, `after the pause the tree reached ${after}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
   async textmateGoldens() {
     // §16: a TextMate grammar (Python) tokenized in the worker, with the light syntax theme.
     for (const dpr of [1, 2]) {
