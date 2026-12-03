@@ -15,6 +15,9 @@ import { TreeFragment } from '@lezer/common';
 export function ensureSyntaxTree(state: EditorState, upto: number, timeout?: number): Tree | null;
 
 // @public
+export const expandSelection: StateCommand;
+
+// @public
 export const IDLE_PARSE_AHEAD = 1000000;
 
 // @public
@@ -24,12 +27,19 @@ export const language: Facet<LezerLanguage, readonly LezerLanguage[]>;
 export function lezer(config: LezerConfig): Extension;
 
 // @public
+export function lezerBracketMatch(state: EditorState, pos: number): number | null;
+
+// @public
 export interface LezerConfig {
+    readonly indent?: boolean;
     readonly lineComment?: string;
     readonly name?: string;
     // (undocumented)
     readonly parser: Parser;
 }
+
+// @public
+export function lezerIndentation(state: EditorState, pos: number, empty: boolean): number | null;
 
 // @public
 export class LezerLanguage {
@@ -65,10 +75,16 @@ export class ParseContext {
 }
 
 // @public
+export const shrinkSelection: StateCommand;
+
+// @public
 export const SKIP_GAP = 65536;
 
 // @public
 export const SYNC_MS = 3;
+
+// @public
+export const syntaxCommandInfos: readonly CommandInfo[];
 
 // @public
 export function syntaxNodeAt(state: EditorState, pos: number, side?: -1 | 0 | 1): SyntaxNode | null;
