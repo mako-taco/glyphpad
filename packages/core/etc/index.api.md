@@ -860,6 +860,7 @@ export class EditorView implements FrameClient, IdleTask {
     get scrollTop(): number;
     _selectionStyle(e: PointerEvent): MouseSelectionStyle | null;
     setFontSize(size: number): void;
+    setScrollJump(mode: ScrollJump): void;
     setState(state: EditorState): void;
     setStatsOverlay(on: boolean): void;
     setTheme(theme: Partial<Theme>): void;
@@ -902,6 +903,7 @@ export interface EditorViewConfig {
     parent?: HTMLElement;
     // (undocumented)
     scrollbars?: ScrollbarOptions;
+    scrollJump?: ScrollJump;
     // (undocumented)
     state?: EditorState;
     statsOverlay?: boolean;
@@ -2129,6 +2131,9 @@ export interface ScrollbarOptions {
 
 // @public
 export function scrollForThumb(track: number, view: number, content: number, pos: number, minThumb: number): number;
+
+// @public
+export type ScrollJump = 'instant' | 'animate' | 'snap';
 
 // @public (undocumented)
 export interface ScrollToLineArgs {

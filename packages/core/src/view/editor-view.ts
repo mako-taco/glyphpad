@@ -95,6 +95,15 @@ export interface WheelOptions {
   zoom?: boolean;
 }
 
+/**
+ * How a programmatic scroll of more than a line (cmd+up/down, page keys, go-to-line) moves the view:
+ * `'instant'` cuts to the target and the frame sees it as very fast motion (passes such as motion blur
+ * flash for a moment); `'animate'` cuts to near the target and eases over the rest for a moment, so
+ * the motion is real; `'snap'` cuts to the target and reports no motion. `'animate'` acts as `'snap'`
+ * when the user prefers reduced motion.
+ */
+export type ScrollJump = 'instant' | 'animate' | 'snap';
+
 export interface EditorViewConfig {
   /** Element the editor is appended to. Its size is the editor's size. */
   parent?: HTMLElement;
@@ -111,6 +120,8 @@ export interface EditorViewConfig {
   theme?: Partial<Theme>;
   scrollbars?: ScrollbarOptions;
   wheel?: WheelOptions;
+  /** How scrolls of more than a line move the view. Default `'instant'`. */
+  scrollJump?: ScrollJump;
   /** Mouse and touch gestures (plan §9.2). */
   mouse?: MouseOptions;
   /** Rows laid out above and below the viewport. Default 4. */
@@ -149,6 +160,10 @@ const H_EXTRA = 2048;
 const RASTER_CAP = 512;
 const RASTER_MS = 1;
 const SMOOTH_MS = 120;
+/** Duration of the eased end of an animated scroll jump. */
+const JUMP_MS = 160;
+/** An animated jump eases over at most this fraction of the text area's height (or width). */
+const JUMP_TAIL = 0.5;
 const FRAME_MS = 1000 / 60;
 const GESTURE_MS = 150;
 /** Time constant of the FrameInfo.scrollVelocity moving average. */
@@ -261,6 +276,15 @@ export class EditorView implements FrameClient, IdleTask {
   private _lastSample = -1e9;
   private _animating = false;
   private _animStart = 0;
+  /** Duration of the running animation: SMOOTH_MS for the wheel, JUMP_MS for a jump. */
+  private _animMs = SMOOTH_MS;
+  /** A jump's animation starts on the next frame's clock. */
+  private _animStartPending = false;
+  private _scrollJump: ScrollJump = 'instant';
+  /** The scroll position was cut to (_cutTop, _cutLeft) since the last frame: that isn't motion. */
+  private _cut = false;
+  private _cutTop = 0;
+  private _cutLeft = 0;
   private _fromTop = 0;
   private _fromLeft = 0;
   private _toTop = 0;
@@ -423,6 +447,7 @@ export class EditorView implements FrameClient, IdleTask {
     const reduced = motion?.matches ?? false;
     this._reducedMotion = reduced;
     this._smoothWheel = (config.wheel?.smooth ?? true) && !reduced;
+    this._scrollJump = config.scrollJump ?? 'instant';
     this._blinkMs = reduced ? 0 : (config.caretBlink ?? 530);
 
     const dom = document.createElement('div');
@@ -687,11 +712,12 @@ export class EditorView implements FrameClient, IdleTask {
   /** Scrolls to a position in CSS px; applied on the next frame. */
   scrollTo(pos: { top?: number; left?: number }): void {
     const dpr = this.metrics.dpr;
-    if (pos.top !== undefined) this._top = pos.top * dpr;
-    if (pos.left !== undefined) this._left = pos.left * dpr;
-    this._animating = false;
-    this._dirty.front.flags |= DIRTY_VIEWPORT;
-    this.scheduler.request(this);
+    this._scrollJumpTo(pos.top !== undefined ? pos.top * dpr : this._top, pos.left !== undefined ? pos.left * dpr : this._left);
+  }
+
+  /** How scrolls of more than a line move the view (see `ScrollJump`). */
+  setScrollJump(mode: ScrollJump): void {
+    this._scrollJump = mode;
   }
 
   /** Scrolls so `pos` is visible: `y` 'nearest' (default) or 'center', with `margin` CSS px. */
@@ -703,13 +729,55 @@ export class EditorView implements FrameClient, IdleTask {
     const margin = (options.margin ?? 0) * m.dpr;
     const s = this.surface;
     const y = line * m.lineH;
-    if (options.y === 'center') this._top = y - (s.textH - m.lineH) / 2;
-    else if (y - margin < this._top) this._top = y - margin;
-    else if (y + m.lineH + margin > this._top + s.textH) this._top = y + m.lineH + margin - s.textH;
+    let top = this._top;
+    let left = this._left;
+    if (options.y === 'center') top = y - (s.textH - m.lineH) / 2;
+    else if (y - margin < top) top = y - margin;
+    else if (y + m.lineH + margin > top + s.textH) top = y + m.lineH + margin - s.textH;
     const x = col * m.cellW;
-    if (x - margin < this._left) this._left = x - margin;
-    else if (x + m.cellW + margin > this._left + s.textW) this._left = x + m.cellW + margin - s.textW;
+    if (x - margin < left) left = x - margin;
+    else if (x + m.cellW + margin > left + s.textW) left = x + m.cellW + margin - s.textW;
+    this._scrollJumpTo(top, left);
+  }
+
+  /** Moves the scroll position (device px) for scrollTo and scrollIntoView, as `ScrollJump` says. */
+  private _scrollJumpTo(top: number, left: number): void {
+    const m = this.metrics;
+    const s = this.surface;
+    top = this._clampTop(top);
+    left = this._clampLeft(left);
+    const dy = top - this._top;
+    const dx = left - this._left;
+    const mode = this._scrollJump === 'animate' && this._reducedMotion ? 'snap' : this._scrollJump;
+    // A line or less (arrow keys, typing at the edge) moves as before, in every mode.
+    const far = dy > m.lineH || dy < -m.lineH || dx > m.lineH || dx < -m.lineH;
     this._animating = false;
+    if (!far || mode === 'instant') {
+      this._top = top;
+      this._left = left;
+    } else if (mode === 'snap') {
+      this._top = this._cutTop = top;
+      this._left = this._cutLeft = left;
+      this._cut = true;
+    } else {
+      // Cut to within JUMP_TAIL of the text area from the target, then ease the rest.
+      const tailY = s.textH * JUMP_TAIL;
+      const tailX = s.textW * JUMP_TAIL;
+      const fromTop = dy > tailY ? top - tailY : dy < -tailY ? top + tailY : this._top;
+      const fromLeft = dx > tailX ? left - tailX : dx < -tailX ? left + tailX : this._left;
+      if (fromTop !== this._top || fromLeft !== this._left) {
+        this._cutTop = fromTop;
+        this._cutLeft = fromLeft;
+        this._cut = true;
+      }
+      this._top = this._fromTop = fromTop;
+      this._left = this._fromLeft = fromLeft;
+      this._toTop = top;
+      this._toLeft = left;
+      this._animMs = JUMP_MS;
+      this._animStartPending = true;
+      this._animating = true;
+    }
     this._dirty.front.flags |= DIRTY_VIEWPORT;
     this.scheduler.request(this);
   }
@@ -1338,6 +1406,13 @@ export class EditorView implements FrameClient, IdleTask {
     const gap = dt <= 0 || dt > VELOCITY_GAP_MS;
     const step = gap ? FRAME_MS : dt;
     if (gap) v[0] = v[1] = 0;
+    if (this._cut) {
+      // A scroll jump cut the position: measure motion from where the cut landed, and start from rest.
+      this._cut = false;
+      this._prevScrollX = this._cutLeft / m.dpr;
+      this._prevScrollY = this._cutTop / m.dpr;
+      v[0] = v[1] = 0;
+    }
     const dx = sx - this._prevScrollX;
     const dy = sy - this._prevScrollY;
     const a = 1 - Math.exp(-step / VELOCITY_TAU_MS);
@@ -1422,13 +1497,20 @@ export class EditorView implements FrameClient, IdleTask {
         // wheel event before every frame (Chrome coalesces them per frame) then never moved at all.
         const dt = time - this._lastSample;
         this._animStart = time - (dt > 0 && dt < SMOOTH_MS ? dt : FRAME_MS);
+        this._animMs = SMOOTH_MS;
+        this._animStartPending = false;
         this._animating = true;
       }
       this._wheelX = this._wheelY = this._wheelSmoothX = this._wheelSmoothY = 0;
     }
     this._lastSample = time;
     if (this._animating) {
-      const k = (time - this._animStart) / SMOOTH_MS;
+      if (this._animStartPending) {
+        // A jump starts one frame back, so its first frame already moves (as the wheel's does).
+        this._animStartPending = false;
+        this._animStart = time - FRAME_MS;
+      }
+      const k = (time - this._animStart) / this._animMs;
       const e = easeOut(k);
       this._top = this._fromTop + (this._toTop - this._fromTop) * e;
       this._left = this._fromLeft + (this._toLeft - this._fromLeft) * e;

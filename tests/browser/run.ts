@@ -361,6 +361,39 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.context.close();
   },
 
+  async scrollJumps() {
+    // ScrollJump: a programmatic scroll of many lines either cuts (the blur reads it as motion),
+    // eases its end (real motion, so the blur stays), or snaps (no motion, no blur).
+    const ctx = await open(1);
+    const doc = lines(2000);
+    const v = await t(ctx, 'create', { doc, width: 560, height: 300, effects: { blur: true } });
+    const { lineH, maxScrollTop } = await t(ctx, 'info', v);
+    let target = Math.min(maxScrollTop, 1000 * lineH);
+    let fs = await t(ctx, 'scrollJump', v, 'instant', target, 30);
+    check(fs[0].top === target && fs.some((f: { passes: number }) => f.passes > 0), `instant jump: ${JSON.stringify(fs.slice(0, 3))}`);
+    await t(ctx, 'settle');
+    fs = await t(ctx, 'scrollJump', v, 'snap', 0, 30);
+    check(fs[0].top === 0 && fs.every((f) => f.vy === 0 && f.passes === 0), `snap moved or blurred: ${JSON.stringify(fs.slice(0, 3))}`);
+    await t(ctx, 'settle');
+    target = Math.min(maxScrollTop, 500 * lineH);
+    fs = await t(ctx, 'scrollJump', v, 'animate', target, 30);
+    const done = fs.findIndex((f) => f.top === target);
+    const monotonic = fs.every((f, k) => k === 0 || f.top >= fs[k - 1]!.top);
+    check(fs[0].top < target && target - fs[0].top <= 150 && monotonic, `animated jump didn't ease its end: ${JSON.stringify(fs.slice(0, 4))}`);
+    check(done > 0 && done <= 12 && fs.some((f: { passes: number }) => f.passes > 0), `animated jump: done at frame ${done}, ${JSON.stringify(fs.slice(0, 12))}`);
+    // The cut to the start of the tail isn't motion: the first frame's velocity is the eased step's.
+    check(fs[0].vy < 5000, `cut counted as motion: ${fs[0].vy}`);
+    const peak = Math.max(...fs.map((f) => f.vy));
+    await t(ctx, 'settle');
+    // A one-line scroll moves as before in every mode.
+    const top = (await t(ctx, 'info', v)).scrollTop;
+    fs = await t(ctx, 'scrollJump', v, 'snap', top + lineH, 1);
+    check(fs[0].top === top + lineH && fs[0].vy > 0, `one line in snap mode: ${JSON.stringify(fs)}`);
+    console.log(`    instant blurs; snap: 0 px/s; animate: ${done + 1} frames, peak ${peak.toFixed(0)} px/s`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
   async motionBlurGolden() {
     // §7.5.7: a fixed scrollVelocity through the benchmark hooks gives a deterministic blur.
     const doc = [SAMPLE, SAMPLE, SAMPLE].join('\n');
