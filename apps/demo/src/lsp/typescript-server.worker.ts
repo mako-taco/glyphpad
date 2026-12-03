@@ -35,8 +35,10 @@ const options: ts.CompilerOptions = {
   module: ts.ModuleKind.ESNext,
   moduleResolution: ts.ModuleResolutionKind.Bundler,
   strict: true,
+  // JavaScript gets syntax errors only, as in VS Code without `// @ts-check`: type errors in plain JS
+  // are mostly implicit anys, and checking a 10 MB file takes seconds the worker can't answer in.
   allowJs: true,
-  checkJs: true,
+  checkJs: false,
   noEmit: true,
   skipLibCheck: true,
 };
@@ -61,14 +63,50 @@ function fileText(file: string): string | undefined {
   return undefined;
 }
 
+/**
+ * A document snapshot that tells TypeScript what changed since the previous one, so an edit in a
+ * 10 MB file reparses only the statements around it instead of the whole file.
+ */
+class Snapshot implements ts.IScriptSnapshot {
+  constructor(readonly text: string) {}
+  getText(start: number, end: number): string {
+    return this.text.slice(start, end);
+  }
+  getLength(): number {
+    return this.text.length;
+  }
+  getChangeRange(old: ts.IScriptSnapshot): ts.TextChangeRange | undefined {
+    if (!(old instanceof Snapshot)) return undefined;
+    const a = old.text;
+    const b = this.text;
+    const max = Math.min(a.length, b.length);
+    let start = 0;
+    while (start < max && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+    let end = 0;
+    while (end < max - start && a.charCodeAt(a.length - 1 - end) === b.charCodeAt(b.length - 1 - end)) end++;
+    return ts.createTextChangeRange(ts.createTextSpan(start, a.length - end - start), b.length - end - start);
+  }
+}
+
+/** The snapshot of each open document's current version. */
+const snapshots = new Map<string, { version: number; snapshot: Snapshot }>();
+
+function snapshotOf(file: string): ts.IScriptSnapshot | undefined {
+  const doc = openDocument(file);
+  if (doc) {
+    let s = snapshots.get(file);
+    if (s?.version !== doc.version) snapshots.set(file, (s = { version: doc.version, snapshot: new Snapshot(doc.getText()) }));
+    return s.snapshot;
+  }
+  const text = fileText(file);
+  return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
+}
+
 const host: ts.LanguageServiceHost = {
   getCompilationSettings: () => options,
   getScriptFileNames: () => [...documents.keys().map(uriToFile), ...extraFiles.keys()],
   getScriptVersion: (file) => String(openDocument(file)?.version ?? 0),
-  getScriptSnapshot: (file) => {
-    const text = fileText(file);
-    return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
-  },
+  getScriptSnapshot: snapshotOf,
   getCurrentDirectory: () => '/',
   getDefaultLibFileName: (o) => LIB_DIR + ts.getDefaultLibFileName(o),
   fileExists: (file) => fileText(file) !== undefined,
@@ -149,6 +187,7 @@ connection.onInitialize((params) => {
 documents.onDidChangeContent((e) => scheduleValidation(e.document));
 documents.onDidClose((e) => {
   clearTimeout(pending.get(e.document.uri));
+  snapshots.delete(uriToFile(e.document.uri));
   void connection.sendDiagnostics({ uri: e.document.uri, diagnostics: [] });
 });
 

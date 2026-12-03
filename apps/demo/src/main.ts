@@ -8,7 +8,7 @@ import { light as lightSyntax } from '../../../packages/core/src/themes/light.js
 import { parser as jsParser } from '@lezer/javascript';
 import { motionBlur } from '../../../packages/motion-blur/src/index.js';
 import { LanguageServerClient, languageServer, workerTransport, type Location } from '../../../packages/lsp/src/index.js';
-import { SAMPLE_URI, serverFiles } from './lsp/files.js';
+import { SAMPLE_URI, SCRIPT_URI, serverFiles } from './lsp/files.js';
 import { largeScript, longLine, manyLines, pythonSample, sampleDoc } from './docs.js';
 import { Shell } from './keymap/shell.js';
 import { breakpoints, trailingWhitespace, wordInfo } from './showcase.js';
@@ -75,14 +75,21 @@ function openLocation(loc: Location): void {
   status.textContent = `Definition in ${name}:${loc.range.start.line + 1}:${loc.range.start.character + 1} (another file)`;
 }
 
-let sampleLsp: { client: LanguageServerClient; ext: Extension } | null = null;
+/** Documents with a language server: their URI and LSP language id. */
+const lspDocs: Record<string, { uri: string; languageId: string }> = {
+  sample: { uri: SAMPLE_URI, languageId: 'typescript' },
+  script: { uri: SCRIPT_URI, languageId: 'javascript' },
+};
+const lspExts = new Map<string, { client: LanguageServerClient; ext: Extension }>();
 
 function lspExtension(key: string): Extension {
-  if (!lspBox.checked || key !== 'sample') return [];
+  const doc = lspDocs[key];
+  if (!lspBox.checked || !doc) return [];
   const client = typescriptServer();
   // The same extension value each time, so reconfiguring a state that has it changes nothing.
-  if (sampleLsp?.client !== client) sampleLsp = { client, ext: languageServer({ client, uri: SAMPLE_URI, languageId: 'typescript', openLocation }) };
-  return sampleLsp.ext;
+  let entry = lspExts.get(key);
+  if (entry?.client !== client) lspExts.set(key, (entry = { client, ext: languageServer({ client, ...doc, openLocation }) }));
+  return entry.ext;
 }
 
 function applyLsp(): void {
