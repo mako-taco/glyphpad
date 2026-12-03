@@ -44,6 +44,8 @@ jobs:
         run: pnpm keys:alloc
       - name: Size budgets
         run: pnpm size
+      - name: API reports (api-extractor)
+        run: pnpm api
       - name: Demo build
         run: pnpm demo:build -- --base=/glyphpad/
 

@@ -1099,6 +1099,36 @@ const tests: Record<string, () => Promise<void>> = {
     await kb.type('f(x)');
     check((await text()) === 'f(x)', `closeBrackets typing: ${JSON.stringify(await text())}`);
 
+    // Keyboard shortcuts editor (Ctrl+K Ctrl+S): record a key for Find Next into the user layer.
+    await kb.press('Control+k');
+    await kb.press('Control+s');
+    await page.waitForSelector('.keybindings:not([hidden]) input:focus', { timeout: 2000 });
+    await kb.type('search.findNext');
+    await page.locator('.keybindings tr[data-command="search.findNext"] button', { hasText: 'Add key' }).first().click();
+    await kb.press('Control+Alt+n');
+    await page.waitForFunction(() => (localStorage.getItem('glyphpad.keybindings') ?? '').includes('search.findNext'), undefined, { timeout: 2000 });
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('glyphpad.keybindings')!));
+    check(JSON.stringify(saved) === '[{"key":"ctrl+alt+n","command":"search.findNext"}]', `user layer ${JSON.stringify(saved)}`);
+    check((await page.locator('.keybindings tr[data-command="search.findNext"] kbd', { hasText: 'Ctrl+Alt+N' }).count()) === 1, 'the new key is not listed');
+    await page.locator('.keybindings tr[data-command="search.findNext"] button', { hasText: 'Remove' }).click();
+    check((await page.evaluate(() => localStorage.getItem('glyphpad.keybindings'))) === '[]', 'Remove kept the user binding');
+    await kb.press('Escape');
+    check(await page.isHidden('.keybindings'), 'Escape did not close the shortcuts editor');
+
+    // Plugin showcase: the breakpoint gutter, trailing whitespace and the hover tooltip.
+    for (const id of ['bp', 'trailing', 'hover']) await page.check(`#${id}`);
+    await reset('let word = word;  ');
+    // The breakpoint gutter widens the gutter with the next frame.
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const at = await ev<{ x: number; y: number }>('const c = view.coordsAtPos(5); const r = view.dom.getBoundingClientRect(); return { x: r.left + c.left + 3, y: r.top + (c.top + c.bottom) / 2 };');
+    await page.mouse.move(at.x, at.y - 20);
+    await page.mouse.move(at.x, at.y);
+    const tip = page.locator('.glyphpad-tooltip');
+    await tip.waitFor({ timeout: 3000 });
+    check((await tip.textContent()) === 'word: 2 occurrences', `hover tooltip ${JSON.stringify(await tip.textContent())}`);
+    await page.mouse.move(at.x, at.y + 400);
+    for (const id of ['bp', 'trailing', 'hover']) await page.uncheck(`#${id}`);
+
     check(errors.length === 0, errors.join('\n'));
     await context.close();
   },
@@ -1628,7 +1658,7 @@ async function timing(): Promise<void> {
 let failed = 0;
 console.log(`browser ${browser.version()}`);
 for (const [name, fn] of Object.entries(tests)) {
-  if (ONLY && name !== ONLY) continue;
+  if (ONLY && !ONLY.split(',').includes(name)) continue;
   const t0 = performance.now();
   try {
     await fn();
