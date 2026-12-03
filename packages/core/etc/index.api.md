@@ -1180,8 +1180,8 @@ export class GlyphAtlas {
     // (undocumented)
     readonly font: AtlasFont;
     generation: number;
-    glyphCp(cp: number, info: number): number;
-    glyphUnits(units: Uint16Array, start: number, len: number, info: number): number;
+    glyphCp(cp: number, info: number, style?: number): number;
+    glyphUnits(units: Uint16Array, start: number, len: number, info: number, style?: number): number;
     // (undocumented)
     readonly key: string;
     // (undocumented)
