@@ -62,6 +62,7 @@ const DPR = 31;
 const LINE_H = 32;
 const FOCUSED = 33;
 const REDUCED = 34;
+/** Last in the block: the frame graph writes it at FRAME_FLOATS - 1. */
 const QUALITY = 35;
 export const FRAME_FLOATS = 36;
 
@@ -86,10 +87,15 @@ export class FrameData implements FrameInfo {
   lineHeight = 1;
   focused = false;
   reducedMotion = false;
-  quality = 1;
+
+  /** Stored in the block, so changing values never changes the field's representation. */
+  get quality(): number {
+    return this.data[QUALITY]!;
+  }
 
   constructor() {
     this.mainCursor[0] = this.mainCursor[1] = -1;
+    this.data[QUALITY] = 1;
   }
 
   /** Copies the scalar fields into the block before it's uploaded. */
@@ -102,7 +108,6 @@ export class FrameData implements FrameInfo {
     d[LINE_H] = this.lineHeight;
     d[FOCUSED] = this.focused ? 1 : 0;
     d[REDUCED] = this.reducedMotion ? 1 : 0;
-    d[QUALITY] = this.quality;
   }
 
   /** Sets a theme color from 0xRRGGBBAA. */

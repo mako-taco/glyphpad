@@ -1,7 +1,17 @@
-import { type EditorView, type Extension, Facet, type FrameInfo, type PassContext, type PassProgram, type PassStage, type RenderPassSpec } from '../index.js';
+import { type EditorView, type Extension, Facet, type FrameInfo, type PassBudget, type PassContext, type PassProgram, type PassStage, type RenderPassSpec } from '../index.js';
 
 /** Plugin render passes (plan §7.5.2). `renderPass.of(spec)` is an extension. */
 export const renderPass: Facet<RenderPassSpec> = Facet.define<RenderPassSpec>({ name: 'renderPass' });
+
+/** The pass allowance (§7.5.6); the highest-precedence value of each field wins. */
+export const passBudget: Facet<PassBudget, Required<PassBudget>> = Facet.define<PassBudget, Required<PassBudget>>({
+  name: 'passBudget',
+  combine: (values) => ({
+    cpuMs: values.find((v) => v.cpuMs !== undefined)?.cpuMs ?? 0.5,
+    gpuMs: values.find((v) => v.gpuMs !== undefined)?.gpuMs ?? 2,
+    autoDisable: values.find((v) => v.autoDisable !== undefined)?.autoDisable ?? false,
+  }),
+});
 
 export type PassUniforms = Readonly<Record<string, Float32Array | Int32Array>>;
 
@@ -22,6 +32,9 @@ export interface FullscreenPassSpec<U extends PassUniforms> {
   update?(frame: FrameInfo, uniforms: U, view: EditorView): void;
   /** The pass left the configuration, failed, or the view was destroyed. */
   dispose?(ctx: PassContext): void;
+  /** Without GPU passes: a cheap approximation on a 2D overlay (see RenderPassSpec). */
+  fallback2d?(ctx2d: CanvasRenderingContext2D, frame: FrameInfo): void;
+  readonly autoDisable?: boolean;
 }
 
 const KIND_F = 0;
@@ -43,12 +56,11 @@ export function fullscreenPass<U extends PassUniforms>(spec: FullscreenPassSpec<
   const states = new Map<PassContext, FullscreenState>();
   const update = spec.update;
   return renderPass.of({
-    id: spec.id,
+    ...spec,
     stage: spec.stage ?? 'post',
     order: spec.order ?? 0,
     region: spec.region ?? 'all',
     includeChrome: spec.includeChrome ?? false,
-    enabled: spec.enabled,
     setup(ctx) {
       const s = new FullscreenState();
       s.program = ctx.program(null, spec.fragment);

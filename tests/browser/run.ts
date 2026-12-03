@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -396,9 +396,13 @@ const tests: Record<string, () => Promise<void>> = {
     // Zero allocation per frame with the motion blur on for the whole window (core and plugin).
     const ctx = await open(1);
     await t(ctx, 'setClock', false);
-    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false, effects: { blur: true } });
+    // SwiftShader runs the blur far past the 2 ms GPU allowance; a pass held over budget isn't a steady state.
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false, effects: { blur: true, budget: { gpuMs: 100 } } });
     const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
     await t(ctx, 'scrollLoop', v, 1500, 37);
+    await t(ctx, 'optimizeAll', v);
+    await t(ctx, 'scrollLoop', v, 300, 37);
+    // Per-pass GPU timings first land after the warm-up, deoptimizing the code that stores them once.
     const optimized = await t(ctx, 'optimizeAll', v);
     await t(ctx, 'scrollLoop', v, 300, 37);
     const info = await t(ctx, 'passInfo', v);
@@ -1251,6 +1255,166 @@ const tests: Record<string, () => Promise<void>> = {
     const counters = await t(ctx, 'counters', v);
     // The long row lays out one horizontal window (H_BLOCK-aligned, plus H_EXTRA columns).
     check(counters[12] <= 4096 + 200, `long line drew ${counters[12]} instances`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async extensionGoldens() {
+    // §8.4, §8.5, §8.2: line numbers and a breakpoint gutter, mark and line decorations, a render layer.
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, ext: ['sink', 'lines', 'breakpoints', 'decos', 'layer'] });
+      const lay = await t(ctx, 'layout', v);
+      check(lay.gutterX > 0 && lay.textX > lay.gutterX + 2 * lay.cellW, `gutter layout ${JSON.stringify(lay)}`);
+      // The breakpoint gutter is right of the two line-number cells: a click there toggles a breakpoint.
+      await t(ctx, 'setSel', v, [[3]]);
+      const bp = await t(ctx, 'gutterPos', v, 1, 2);
+      await ctx.page.mouse.click(bp.x, bp.y);
+      await t(ctx, 'settle');
+      const log = await t(ctx, 'extLog');
+      check(JSON.stringify(log.gutter) === '[1]', `gutter pointerdown saw ${JSON.stringify(log.gutter)}`);
+      check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[3,3]]', 'a handled gutter click changed the selection');
+      const err = await golden(ctx, `extensions-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      // A click on a line number still selects the line.
+      const ln = await t(ctx, 'gutterPos', v, 2, 0);
+      await ctx.page.mouse.click(ln.x, ln.y);
+      const sel = (await t(ctx, 'sel', v)).ranges[0];
+      check(sel[0] === 53 && sel[1] > 53, `line-number click selected ${JSON.stringify(sel)}`);
+      check(log.errors.length === 0 && (await t(ctx, 'extLog')).errors.length === 0, `exception sink: ${JSON.stringify(log.errors)}`);
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async pluginLifecycle() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'hello', ext: ['sink', 'probe', 'listener'] });
+    let log = await t(ctx, 'extLog');
+    check(log.plugin.filter((e: any[]) => e[0] === 'create').length === 1, `creates ${JSON.stringify(log.plugin)}`);
+    // Three dispatches before one frame: three listener calls, one plugin update with all three.
+    await t(ctx, 'dispatchMany', v, 3);
+    log = await t(ctx, 'extLog');
+    check(log.listener.length === 3 && log.listener.every((e: any[]) => e[0] === 1 && e[1] === true), `listener ${JSON.stringify(log.listener)}`);
+    const ups = log.plugin.filter((e: any[]) => e[0] === 'update');
+    check(ups.length === 1 && ups[0][1] === 3 && ups[0][2] === true, `plugin updates ${JSON.stringify(log.plugin)}`);
+    await t(ctx, 'focus', v);
+    await t(ctx, 'settle');
+    log = await t(ctx, 'extLog');
+    check(log.plugin.some((e: any[]) => e[0] === 'update' && e[5] === true), `no focusChanged update: ${JSON.stringify(log.plugin)}`);
+    // Reconfiguring the plugin away destroys it.
+    await t(ctx, 'setExt', v, ['sink']);
+    log = await t(ctx, 'extLog');
+    check(JSON.stringify(log.plugin) === '[["destroy"]]', `reconfigure: ${JSON.stringify(log.plugin)}`);
+    // A dispatch from inside update is applied after the frame.
+    await t(ctx, 'setExt', v, ['sink', 'probeDispatch']);
+    await t(ctx, 'setSel', v, [[4]]);
+    await t(ctx, 'edit', v, 8, 8, '!');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[0,0]]', 'deferred dispatch not applied');
+    check((await t(ctx, 'text', v)) === 'xxxhello!', `text ${await t(ctx, 'text', v)}`);
+    // A plugin that throws is reported to the exception sink and disabled; the editor keeps going.
+    await t(ctx, 'extLog');
+    await t(ctx, 'setExt', v, ['sink', 'probeThrows']);
+    await t(ctx, 'edit', v, 0, 0, 'a');
+    await t(ctx, 'edit', v, 0, 0, 'b');
+    await t(ctx, 'edit', v, 0, 0, 'c');
+    log = await t(ctx, 'extLog');
+    check(log.errors.length === 1 && log.errors[0][0] === 'ViewPlugin.update', `sink ${JSON.stringify(log.errors)}`);
+    // The first destroy is the replaced probeDispatch plugin, whose teardown runs on the next frame.
+    const updated = log.plugin.findLastIndex((e: any[]) => e[0] === 'update');
+    check(updated >= 0 && log.plugin.slice(updated).filter((e: any[]) => e[0] === 'destroy').length === 1, `throwing plugin not destroyed: ${JSON.stringify(log.plugin)}`);
+    check(log.plugin.filter((e: any[]) => e[0] === 'update').length === 2, `updates after failure: ${JSON.stringify(log.plugin)}`);
+    check((await t(ctx, 'text', v)).startsWith('cba'), 'edits stopped after the plugin failed');
+    await t(ctx, 'setExt', v, ['probe']);
+    await t(ctx, 'extLog');
+    await t(ctx, 'destroy', v);
+    log = await t(ctx, 'extLog');
+    check(JSON.stringify(log.plugin) === '[["destroy"]]', `view.destroy: ${JSON.stringify(log.plugin)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async domAndInputHandlers() {
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'abc def', ext: ['dom', 'autoClose', 'selectAll'] });
+    let p = await t(ctx, 'pagePos', v, 2);
+    await ctx.page.mouse.click(p.x, p.y);
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[2,2]]', 'click with an unhandled pointerdown');
+    check((await t(ctx, 'extLog')).dom.includes('pointerdown'), 'domEventHandlers not called');
+    // Handled: the core's selection gesture doesn't run.
+    await ctx.page.evaluate(() => ((window as any).t.domConsume = true));
+    p = await t(ctx, 'pagePos', v, 5);
+    await ctx.page.mouse.click(p.x, p.y);
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[2,2]]', 'a handled pointerdown still moved the selection');
+    await ctx.page.evaluate(() => ((window as any).t.domConsume = false));
+    // inputHandler: '(' becomes '()' with the caret inside.
+    await t(ctx, 'focus', v);
+    await ctx.page.keyboard.type('(');
+    await t(ctx, 'settle');
+    check((await t(ctx, 'text', v)) === 'ab()c def', `inputHandler text ${await t(ctx, 'text', v)}`);
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[3,3]]', 'inputHandler selection');
+    await ctx.page.keyboard.type('x');
+    await t(ctx, 'settle');
+    check((await t(ctx, 'text', v)) === 'ab(x)c def', 'other text goes to the default handler');
+    // mouseSelectionStyle replaces the drag selection.
+    p = await t(ctx, 'pagePos', v, 1);
+    await ctx.page.keyboard.down('Control');
+    await ctx.page.keyboard.down('Alt');
+    await ctx.page.mouse.click(p.x, p.y);
+    await ctx.page.keyboard.up('Alt');
+    await ctx.page.keyboard.up('Control');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[0,10]]', `custom selection style: ${JSON.stringify((await t(ctx, 'sel', v)).ranges)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async passExtras() {
+    const ctx = await open(1);
+    // setupDevice runs once per Device and pass id; disposeDevice when the last view lets go (§7.6.6).
+    const a = await t(ctx, 'create', { doc: 'a', shared: true, ext: ['devicePass'] });
+    const b = await t(ctx, 'create', { doc: 'b', shared: true, top: 250, ext: ['devicePass'] });
+    let log = await t(ctx, 'extLog');
+    check(log.deviceSetups === 1, `setupDevice ran ${log.deviceSetups}×`);
+    await t(ctx, 'destroy', a);
+    check((await t(ctx, 'extLog')).deviceDisposes === 0, 'disposeDevice while another view uses the pass');
+    await t(ctx, 'destroy', b);
+    check((await t(ctx, 'extLog')).deviceDisposes === 1, 'disposeDevice after the last view');
+    // Without GPU passes: renderpassunsupported once, fallback2d on an overlay (§7.5.6).
+    const c = await t(ctx, 'create', { doc: 'c', gpuPasses: false, ext: ['devicePass'] });
+    await t(ctx, 'edit', c, 0, 0, 'x');
+    await t(ctx, 'edit', c, 0, 0, 'y');
+    log = await t(ctx, 'extLog');
+    check(JSON.stringify(log.unsupported) === '["device-scoped"]', `renderpassunsupported ${JSON.stringify(log.unsupported)}`);
+    check(log.fallback >= 3 && log.deviceSetups === 0, `fallback2d ran ${log.fallback}×, setupDevice ${log.deviceSetups}×`);
+    check((await t(ctx, 'hasOverlay', c)) >= 2, 'no fallback overlay canvas');
+    // autoDisable: a pass over its CPU allowance for 30 frames is turned off and reported.
+    const d = await t(ctx, 'create', { doc: lines(2000), top: 250, ext: ['sink', 'slowPass'] });
+    await t(ctx, 'scrollLoop', d, 40, 7);
+    await t(ctx, 'settle');
+    const info = await t(ctx, 'passInfo', d);
+    log = await t(ctx, 'extLog');
+    check(info.errors.slow?.includes('autoDisable'), `slow pass errors ${JSON.stringify(info.errors)}`);
+    check(log.budget.includes('slow'), `budgetexceeded ids ${JSON.stringify(log.budget)}`);
+    check(log.errors.some((e: string[]) => e[0] === 'pass:slow'), `exception sink ${JSON.stringify(log.errors)}`);
+    check(ctx.errors.filter((e) => !e.includes("render pass 'slow' disabled")).length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async zeroAllocExtensions() {
+    // MEM-2 with the extension API in use: gutters, decorations, a render layer, a plugin and a listener.
+    const ctx = await open(1);
+    await t(ctx, 'setClock', false);
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false, ext: ['lines', 'breakpoints', 'decos', 'layer', 'counter'] });
+    await t(ctx, 'focus', v);
+    await t(ctx, 'setSel', v, [[100, 5000], [40_000]]);
+    const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
+    await t(ctx, 'scrollLoop', v, 1500, 37);
+    await t(ctx, 'optimizeAll', v);
+    await t(ctx, 'scrollLoop', v, 300, 37);
+    await t(ctx, 'extLog');
+    const best = await sampleAllocations(cdp, ctx, v, ['/packages/core/dist/index.bench.js', '/packages/core/dist/gutter.bench.js']);
+    await t(ctx, 'setClock', true);
+    check(best < ALLOC_BUDGET, `scrolling with extensions allocated ${best} B in the bundles in the best window`);
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },

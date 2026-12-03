@@ -23,7 +23,7 @@ await build({
   sourcemap: true,
   define: { __DEV__: 'false', __BENCH__: 'false' },
   // Plugins import 'glyphpad': the same core sources the demo imports, so there's one copy of each facet.
-  alias: { glyphpad: resolve(dir, '../../packages/core/src/index.ts'), 'glyphpad/gpu': resolve(dir, '../../packages/core/src/gpu.ts') },
+  alias: { glyphpad: resolve(dir, '../../packages/core/src/index.ts'), 'glyphpad/gpu': resolve(dir, '../../packages/core/src/gpu.ts'), 'glyphpad/gutter': resolve(dir, '../../packages/core/src/gutter.ts') },
   legalComments: 'none',
   logLevel: 'warning',
 });
