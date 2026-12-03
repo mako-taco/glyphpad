@@ -55,6 +55,30 @@
       "limit": "6 KB"
     },
     {
+      "name": "glyphpad/canvas2d",
+      "path": "packages/core/dist/canvas2d.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "3 KB"
+    },
+    {
+      "name": "glyphpad/overlay",
+      "path": "packages/core/dist/overlay.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
+      "name": "glyphpad/stats",
+      "path": "packages/core/dist/stats.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
       "name": "glyphpad/gutter",
       "path": "packages/core/dist/gutter.js",
       "ignore": [
@@ -80,6 +104,20 @@
         "@lezer/highlight"
       ],
       "limit": "15 KB"
+    },
+    {
+      "name": "glyphpad/lang-textmate (main-thread side)",
+      "path": "packages/core/dist/lang-textmate.js",
+      "ignore": [
+        "glyphpad",
+        "glyphpad/highlight"
+      ],
+      "limit": "2 KB"
+    },
+    {
+      "name": "glyphpad/lang-textmate worker (vscode-textmate, without the WASM)",
+      "path": "packages/core/dist/lang-textmate.worker.js",
+      "limit": "30 KB"
     },
     {
       "name": "glyphpad/themes/dark",

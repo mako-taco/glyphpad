@@ -23,7 +23,7 @@ mkdirSync(outDir, { recursive: true });
 // glyphs differently. Install it with `pnpm exec playwright install chromium`.
 
 // --- Static server (fonts and modules need an http origin) ------------------------------------------
-const MIME: Record<string, string> = { '.js': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.map': 'application/json' };
+const MIME: Record<string, string> = { '.js': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.map': 'application/json', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   if (req.url === '/favicon.ico') {
     res.writeHead(204).end();
@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/overlay":"/packages/core/dist/overlay.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -79,6 +79,19 @@ async function shot(ctx: Ctx, view: number): Promise<string> {
 }
 
 /** Compares a screenshot with its golden (writes it with --update or when missing). */
+const PY_SAMPLE = [
+  'import re',
+  '',
+  '@dataclass',
+  'class Item(Base):',
+  '    """An item."""',
+  '    def total(self, n: int = 2) -> float:',
+  '        # price times n',
+  '        return self.price * n if n > 0 else None',
+  '',
+  'print(f"{len(items)} items", r"\\d+")',
+].join('\n');
+
 async function golden(ctx: Ctx, name: string, png: string, maxPctOver32 = 0.5): Promise<string | null> {
   const file = join(goldenDir, `${name}.png`);
   writeFileSync(join(outDir, `${name}.png`), Buffer.from(png.split(',')[1]!, 'base64'));
@@ -207,6 +220,184 @@ const tests: Record<string, () => Promise<void>> = {
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();
     }
+  },
+
+  async canvas2dRenderer() {
+    // §7.4: the Canvas2D renderer draws what the WebGL2 one does (glyph coverage gamma aside).
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const docs: [string, object][] = [
+        ['sample', { doc: SAMPLE }],
+        ['highlight', { doc: SAMPLE, ext: ['js', 'lightSyntax', 'fontStyles'] }],
+        ['dark', { doc: lines(200), theme: { background: '#1e1e1e', foreground: '#d4d4d4' } }],
+      ];
+      for (const [name, opts] of docs) {
+        const gl = await t(ctx, 'create', { ...opts, width: 560, height: 220 });
+        const c2 = await t(ctx, 'create', { ...opts, width: 560, height: 220, top: 240, renderer: 'canvas2d' });
+        check((await t(ctx, 'rendererOf', c2)) === 'canvas2d', 'view did not use the Canvas2D renderer');
+        if (name === 'dark') {
+          for (const v of [gl, c2]) await t(ctx, 'scrollTo', v, 1000.5, 17);
+        }
+        await t(ctx, 'setSel', gl, [[3, 40]]);
+        await t(ctx, 'setSel', c2, [[3, 40]]);
+        const a = await shot(ctx, gl);
+        const b = await shot(ctx, c2);
+        const diff = await t(ctx, 'diff', a, b);
+        check(diff.pctOver32 < 0.5, `${name} dpr${dpr}: Canvas2D differs from WebGL2: ${JSON.stringify(diff)}`);
+        const err = await golden(ctx, `canvas2d-${name}-dpr${dpr}`, b);
+        check(!err, err);
+      }
+      if (dpr === 1) {
+        // Without WebGL2 the view falls back by itself; GPU passes are skipped and only their
+        // fallback2d runs (§7.5.6).
+        const v = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 480, noWebgl2: true, ext: ['sink', 'devicePass'] });
+        check((await t(ctx, 'rendererOf', v)) === 'canvas2d', 'no automatic Canvas2D fallback');
+        await t(ctx, 'edit', v, 0, 0, 'x');
+        const log = await t(ctx, 'extLog');
+        check(JSON.stringify(log.unsupported) === '["device-scoped"]', `renderpassunsupported ${JSON.stringify(log.unsupported)}`);
+        check(log.fallback >= 1 && log.deviceSetups === 0 && log.errors.length === 0, `fallback2d ${log.fallback}×, setupDevice ${log.deviceSetups}×, errors ${JSON.stringify(log.errors)}`);
+        const ink = await t(ctx, 'ink', await shot(ctx, v));
+        check(ink > 0.02, `fallback view drew nothing (ink ${ink})`);
+      }
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  // Three context losses within a minute (§7.6.4) move a Device's views to the Canvas2D renderer:
+  // a private view gets a fresh canvas, two views of a shared Device move to one Canvas2D Device.
+  async contextLossFallback() {
+    const ctx = await open(1);
+    const p = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220 });
+    const a = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 240, shared: true });
+    const b = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 480, shared: true });
+    for (const v of [p, a, b]) await t(ctx, 'countContextEvents', v);
+    const before = await shot(ctx, p);
+    const cycle = async (v: number, restore: boolean): Promise<void> => {
+      await t(ctx, 'loseContext', v);
+      await ctx.page.waitForFunction((i) => (window as any).t.rendererOf(i) === 'canvas2d' || (window as any).t.contextLost(i), v);
+      if (!restore) return;
+      await t(ctx, 'restoreContext', v);
+      await ctx.page.waitForFunction((i) => !(window as any).t.contextLost(i), v);
+      await ctx.page.waitForTimeout(30);
+    };
+    for (const v of [p, a]) {
+      await cycle(v, true);
+      await cycle(v, true);
+      check((await t(ctx, 'rendererOf', v)) === 'webgl2', 'fell back after two losses');
+      await cycle(v, false);
+      check((await t(ctx, 'rendererOf', v)) === 'canvas2d', 'no Canvas2D fallback after three losses');
+    }
+    check((await t(ctx, 'rendererOf', b)) === 'canvas2d', 'second shared view stayed on WebGL2');
+    check(await t(ctx, 'sameDevice', a, b), 'shared views moved to different Canvas2D Devices');
+    for (const v of [p, a, b]) {
+      const e = await t(ctx, 'contextEventsOf', v);
+      check(e.lost === 3 && e.restored === 2, `view ${v} context events ${JSON.stringify(e)}`);
+    }
+    await t(ctx, 'scrollTo', p, 0, 0);
+    await t(ctx, 'settle');
+    const after = await shot(ctx, p);
+    writeFileSync(join(outDir, 'context-fallback.png'), Buffer.from(after.split(',')[1]!, 'base64'));
+    const d = await t(ctx, 'diff', before, after);
+    check(d.pctOver32 < 0.5, `Canvas2D render after fallback differs: ${JSON.stringify(d)}`);
+    await t(ctx, 'edit', b, 0, 0, 'x');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  // §7.6.4: 50 editors on shared Devices of at most 25 Surfaces each. A context loss reaches only
+  // one Device's 25 editors, and their restore is spread over frames under the device budget.
+  async manySurfacesContextLoss() {
+    const ctx = await open(1, 1000, 1400);
+    check(await t(ctx, 'groupShares'), 'GpuDevice.create({ group }) does not share by group');
+    const ids: number[] = [];
+    for (let k = 0; k < 50; k++) {
+      ids.push(await t(ctx, 'create', { doc: SAMPLE, width: 196, height: 136, left: (k % 5) * 200, top: Math.floor(k / 5) * 140, shared: true, sharedOptions: { maxSurfacesPerDevice: 25 } }));
+    }
+    await t(ctx, 'settle');
+    check((await t(ctx, 'deviceCount', ids)) === 2, `50 views on ${await t(ctx, 'deviceCount', ids)} Devices, expected 2`);
+    const first = ids.slice(0, 25);
+    const second = ids.slice(25);
+    check((await t(ctx, 'deviceCount', first)) === 1, 'the first 25 views are not on one Device');
+    const before = await shot(ctx, ids[3]!);
+    await t(ctx, 'loseContext', ids[3]);
+    await ctx.page.waitForFunction((i) => (window as any).t.contextLost(i), ids[3]);
+    check(!(await t(ctx, 'contextLost', ids[30])), 'the loss reached the other Device');
+    const { counts, left } = await t(ctx, 'restoreAndTrack', first);
+    console.log(`    restore of 25 Surfaces over ${counts.length} frames: ${counts.join(' ')}`);
+    check(left === 0, `${left} views did not restore`);
+    check(Math.max(...counts) < 25, 'every Surface restored in one frame');
+    await t(ctx, 'settle');
+    const after = await shot(ctx, ids[3]!);
+    const d = await t(ctx, 'diff', before, after);
+    check(d.pctOver32 < 0.5, `render after restore differs: ${JSON.stringify(d)}`);
+    check((await t(ctx, 'deviceCount', second)) === 1, 'the second Device changed');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  // §7.6.3 overlay presentation: one page-wide canvas draws every editor at its rectangle.
+  async overlayPresentation() {
+    const ctx = await open(1);
+    const ref = await t(ctx, 'create', { doc: SAMPLE, width: 400, height: 200, left: 0, top: 0 });
+    // Kept inside the viewport, since an element screenshot scrolls the page to its element.
+    const a = await t(ctx, 'create', { doc: SAMPLE, width: 400, height: 200, left: 440, top: 200, overlay: true });
+    const b = await t(ctx, 'create', { doc: SAMPLE, width: 400, height: 200, left: 440, top: 440, overlay: true });
+    await t(ctx, 'settle');
+    check(await t(ctx, 'sameDevice', a, b), 'overlay views on different Devices');
+    const want = await shot(ctx, ref);
+    for (const v of [a, b]) {
+      const d = await t(ctx, 'diff', want, await shot(ctx, v));
+      check(d.pctOver32 < 0.5, `overlay view ${v} differs from a private one: ${JSON.stringify(d)}`);
+    }
+    // Only b redraws on an edit; a keeps its pixels (preserveDrawingBuffer).
+    await t(ctx, 'edit', b, 0, 0, '// x\n');
+    check((await t(ctx, 'diff', want, await shot(ctx, a))).pctOver32 < 0.5, 'a lost its pixels when b redrew');
+    check((await t(ctx, 'diff', want, await shot(ctx, b))).pctOver32 > 0.5, 'b did not redraw');
+    await t(ctx, 'edit', b, 0, 5, '');
+    // Page scroll moves the editors; the overlay re-measures and redraws them.
+    await t(ctx, 'scrollPage', 100);
+    writeFileSync(join(outDir, 'overlay-scrolled.png'), await ctx.page.screenshot());
+    for (const v of [a, b]) {
+      const d = await t(ctx, 'diff', want, await shot(ctx, v));
+      check(d.pctOver32 < 0.5, `overlay view ${v} wrong after page scroll: ${JSON.stringify(d)}`);
+    }
+    check((await t(ctx, 'rendererOf', a)) === 'webgl2', 'overlay view not on WebGL2');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  // Benchmark B8 (life/many-editors, plan §7.6.3): private, shared-copy and shared-overlay Devices
+  // at 4, 16, 50 and 200 editors. Reported only; shared modes must use a single WebGL context.
+  async manyEditors() {
+    const small = 'function f(n) {\n  return n < 2 ? n : f(n - 1) + f(n - 2);\n}\nconst x = f(10);\n';
+    console.log('    mode     n   create ms  contexts  backbuffers MB  visible  all-dirty frame ms (frames)  type ms');
+    for (const mode of ['private', 'copy', 'overlay']) {
+      for (const n of [4, 16, 50, 200]) {
+        const ctx = await open(1);
+        const r = await t(ctx, 'manyEditors', mode, n, small);
+        console.log(
+          `    ${mode.padEnd(8)} ${String(n).padStart(3)} ${r.createMs.toFixed(0).padStart(10)} ${String(r.contexts).padStart(9)} ${r.mb.toFixed(1).padStart(15)} ${String(r.visible).padStart(8)} ${r.allMs.toFixed(1).padStart(19)} (${r.allFrames.toFixed(1)}) ${r.typeMs.toFixed(2).padStart(8)}`,
+        );
+        if (mode !== 'private') check(r.contexts === 1 && r.devices === 1, `${mode} with ${n} editors used ${r.devices} Devices`);
+        await ctx.context.close();
+      }
+    }
+  },
+
+  async canvas2dScroll() {
+    // Timing is reported, not checked (benchmarks run by hand, §19): a full-page scroll redraw.
+    const ctx = await open(2);
+    const res: Record<string, unknown> = {};
+    for (const renderer of ['webgl2', 'canvas2d']) {
+      const v = await t(ctx, 'create', { doc: lines(100_000), width: 1200, height: 800, renderer });
+      await t(ctx, 'scrollTiming', v, 60, 37);
+      res[renderer] = await t(ctx, 'scrollTiming', v, 300, 37);
+      await t(ctx, 'destroy', v);
+    }
+    console.log(`    scroll frame ms (1200×800 CSS px, DPR 2): ${JSON.stringify(res)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
   },
 
   async glSpyUploads() {
@@ -1402,6 +1593,30 @@ const tests: Record<string, () => Promise<void>> = {
       await t(ctx, 'edit', v, 0, 3, '');
       const diff = await t(ctx, 'diff', before, await shot(ctx, v));
       check(diff.pctOver32 === 0, `colors after undoing the comment differ: ${JSON.stringify(diff)}`);
+      check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink saw errors');
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async textmateGoldens() {
+    // §16: a TextMate grammar (Python) tokenized in the worker, with the light syntax theme.
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc: PY_SAMPLE, width: 560, height: 220, ext: ['sink', 'python', 'lightSyntax'] });
+      check(await t(ctx, 'tmTokens', v, 0), 'no tokens from the TextMate worker');
+      let err = await golden(ctx, `textmate-python-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      // Opening a triple-quoted string recolors the lines after it once the worker answers.
+      const before = await shot(ctx, v);
+      await t(ctx, 'edit', v, 0, 0, '"""');
+      check(await t(ctx, 'tmTokens', v, 1), 'no tokens after the edit');
+      const opened = await t(ctx, 'diff', before, await shot(ctx, v));
+      check(opened.pctOver32 > 1, `opening a string changed too little: ${JSON.stringify(opened)}`);
+      await t(ctx, 'edit', v, 0, 3, '');
+      check(await t(ctx, 'tmTokens', v, 2), 'no tokens after undoing the edit');
+      const diff = await t(ctx, 'diff', before, await shot(ctx, v));
+      check(diff.pctOver32 === 0, `colors after undoing the string differ: ${JSON.stringify(diff)}`);
       check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink saw errors');
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();

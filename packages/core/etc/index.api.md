@@ -199,6 +199,12 @@ export const C_UPLOAD_ROWS = 3;
 export const cancelHandlers: Facet<(view: EditorView) => boolean, readonly ((view: EditorView) => boolean)[]>;
 
 // @public
+export type Canvas2DFactory = (options: GpuDeviceOptions) => RenderDevice;
+
+// @public
+export const canvas2dRenderer: Facet<Canvas2DFactory, Canvas2DFactory | null>;
+
+// @public
 export const CELL_EXTEND = 0;
 
 // @public
@@ -794,7 +800,7 @@ export class EditorView implements FrameClient, IdleTask {
     // (undocumented)
     destroy(): void;
     // (undocumented)
-    readonly device: GpuDevice;
+    readonly device: RenderDevice;
     readonly dispatch: (tr: Transaction | TransactionSpec) => void;
     // (undocumented)
     readonly dom: HTMLDivElement;
@@ -829,7 +835,7 @@ export class EditorView implements FrameClient, IdleTask {
     on(type: ViewEvent, fn: ViewListener): () => void;
     // (undocumented)
     on(type: 'contextmenu', fn: ContextMenuListener): () => void;
-    _passEmit(type: 'passerror' | 'renderpassunsupported' | 'budgetexceeded', id: string): void;
+    _passEmit(type: Exclude<ViewEvent, 'scroll' | 'theme'>, id: string): void;
     get passErrors(): ReadonlyMap<string, string>;
     passEvent: string;
     _passFailed(id: string, message: string): void;
@@ -893,13 +899,14 @@ export interface EditorViewConfig {
     extensions?: Extension;
     // (undocumented)
     font?: FontOptions;
-    gpu?: GpuDevice;
+    gpu?: RenderDevice;
     gpuOptions?: GpuDeviceOptions;
     gpuPasses?: boolean;
     mouse?: MouseOptions;
     overscan?: number;
     paddingLeft?: number;
     parent?: HTMLElement;
+    renderer?: 'auto' | 'webgl2' | 'canvas2d';
     // (undocumented)
     scrollbars?: ScrollbarOptions;
     // (undocumented)
@@ -1174,8 +1181,11 @@ export interface GLSpy {
 }
 
 // @public (undocumented)
+export const GLYPH_COLOR = 1;
+
+// @public (undocumented)
 export class GlyphAtlas {
-    constructor(key: string, font: AtlasFont, maxPages?: number);
+    constructor(key: string, font: AtlasFont, maxPages?: number, pageSize?: number);
     attach(gl: WebGL2RenderingContext): void;
     // (undocumented)
     get colorTexture(): WebGLTexture | null;
@@ -1185,9 +1195,11 @@ export class GlyphAtlas {
     ensureTextures(): void;
     // (undocumented)
     readonly font: AtlasFont;
+    protected readonly _fonts: readonly string[];
     generation: number;
     glyphCp(cp: number, info: number, style?: number): number;
     glyphUnits(units: Uint16Array, start: number, len: number, info: number, style?: number): number;
+    isRasterized(g: number): boolean;
     // (undocumented)
     readonly key: string;
     // (undocumented)
@@ -1195,19 +1207,23 @@ export class GlyphAtlas {
     // (undocumented)
     get monoTexture(): WebGLTexture | null;
     overflow: boolean;
+    protected _oy: number;
     // (undocumented)
     readonly pad: number;
     get pending(): number;
     rasterize(maxGlyphs: number, budgetMs: number): number;
     refs: number;
     reset(): void;
+    table: Uint16Array<ArrayBuffer>;
     // (undocumented)
     get tableTexture(): WebGLTexture | null;
+    protected _target(color: boolean, layer: number, y: number, style: number): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
     upload(uploadOut: Float64Array): void;
 }
 
 // @public (undocumented)
-export class GpuDevice implements FrameBudgetGroup {
+export class GpuDevice implements RenderDevice {
+    protected constructor(canvas: HTMLCanvasElement | OffscreenCanvas, shared: boolean, options: GpuDeviceOptions, attrs?: WebGLContextAttributes);
     acquireAtlas(font: AtlasFont): GlyphAtlas;
     // (undocumented)
     _attach(surface: Surface): void;
@@ -1218,20 +1234,28 @@ export class GpuDevice implements FrameBudgetGroup {
     static create(options?: GpuDeviceOptions): GpuDevice;
     destroy(): void;
     // (undocumented)
+    _destroyed: boolean;
+    // (undocumented)
     _detach(surface: Surface): void;
+    failed: boolean;
+    // (undocumented)
+    fallback: RenderDevice | null;
     frame: number;
     // (undocumented)
     gl: WebGL2RenderingContext;
     _invalidateState(): void;
+    readonly kind: 'webgl2';
     lost: boolean;
     // (undocumented)
     readonly maxAtlasPages: number;
     passCaps: PassCaps;
+    protected _place(surface: Surface): number;
     static _private(canvas: HTMLCanvasElement, options?: GpuDeviceOptions): GpuDevice;
     readonly _programs: Map<string, SharedProgram>;
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
+    _room(): GpuDevice;
     // (undocumented)
     readonly shared: boolean;
     // (undocumented)
@@ -1247,12 +1271,15 @@ export class GpuDevice implements FrameBudgetGroup {
     get surfaceCount(): number;
     // (undocumented)
     readonly surfaces: Surface[];
+    protected _x0: number;
 }
 
 // @public (undocumented)
 export interface GpuDeviceOptions {
     budgetMs?: number;
+    group?: string;
     maxAtlasPages?: number;
+    maxSurfacesPerDevice?: number;
     presentation?: 'copy';
     shared?: boolean;
     wrapContext?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext;
@@ -2009,6 +2036,9 @@ export type ReadonlyUint8ClampedArray = ReadonlyTypedArrayOf<Uint8ClampedArray>;
 // @public
 export function readPayload(json: string, text: string): ClipboardPayload | null;
 
+// @public
+export const RECT_FLOATS = 5;
+
 // @public (undocumented)
 export const redo: StateCommand;
 
@@ -2020,6 +2050,40 @@ export const redoSelection: StateCommand;
 
 // @public (undocumented)
 export function redoSelectionDepth(state: EditorState): number;
+
+// @public (undocumented)
+export interface RenderDevice extends FrameBudgetGroup {
+    // (undocumented)
+    acquireAtlas(font: AtlasFont): GlyphAtlas;
+    // (undocumented)
+    _attach(surface: Surface): void;
+    // (undocumented)
+    destroy(): void;
+    // (undocumented)
+    _detach(surface: Surface): void;
+    frame: number;
+    readonly gl: WebGL2RenderingContext | null;
+    // (undocumented)
+    _invalidateState(): void;
+    readonly kind: 'webgl2' | 'canvas2d';
+    readonly lost: boolean;
+    readonly overlay?: boolean;
+    // (undocumented)
+    releaseAtlas(atlas: GlyphAtlas): void;
+    render(surface: Surface): void;
+    _room(): RenderDevice;
+    // (undocumented)
+    readonly stats: {
+        contextLosses: number;
+        restores: number;
+        programSwitches: number;
+        drawCalls: number;
+    };
+    // (undocumented)
+    readonly surfaceCount: number;
+    // (undocumented)
+    readonly surfaces: Surface[];
+}
 
 // @public
 export interface RenderLayer {
@@ -2402,6 +2466,14 @@ export interface StateFieldConfig<Value> {
 }
 
 // @public (undocumented)
+export type StatsOverlayFactory = (parent: HTMLElement, stats: FrameStats) => {
+    destroy(): void;
+};
+
+// @public
+export const statsOverlayView: Facet<StatsOverlayFactory, StatsOverlayFactory | null>;
+
+// @public (undocumented)
 export const STREAM_CELL = 0;
 
 // @public (undocumented)
@@ -2462,7 +2534,7 @@ export class StyleTable {
 
 // @public (undocumented)
 export class Surface {
-    constructor(device: GpuDevice, canvas: HTMLCanvasElement, font: AtlasFont, counters: Float64Array);
+    constructor(device: RenderDevice, canvas: HTMLCanvasElement, font: AtlasFont, counters: Float64Array);
     // (undocumented)
     atlas: GlyphAtlas;
     atlasGeneration: number;
@@ -2470,10 +2542,11 @@ export class Surface {
     background: number;
     readonly canvas: HTMLCanvasElement;
     counters: Float64Array;
+    readonly ctx2d: CanvasRenderingContext2D | null;
     // (undocumented)
     destroy(): void;
     // (undocumented)
-    readonly device: GpuDevice;
+    readonly device: RenderDevice;
     // (undocumented)
     dpr: number;
     // (undocumented)
@@ -2490,6 +2563,8 @@ export class Surface {
     height: number;
     // (undocumented)
     leftCol: number;
+    onInvalidate: (() => void) | null;
+    onLost: (() => void) | null;
     onRestored: (() => void) | null;
     _pointRects(gl: WebGL2RenderingContext, first: number): void;
     _present(source: HTMLCanvasElement | OffscreenCanvas, _y0: number): void;
@@ -2760,7 +2835,7 @@ export class ViewCommandRegistry {
 export const viewCommands: readonly CommandInfo[];
 
 // @public (undocumented)
-export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported';
+export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported' | 'contextlost' | 'contextrestored';
 
 // @public (undocumented)
 export type ViewListener = (view: EditorView) => void;

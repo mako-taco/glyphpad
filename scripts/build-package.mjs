@@ -4,7 +4,7 @@
 // and .d.ts files from tsc.
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 
@@ -64,6 +64,18 @@ await Promise.all(
     ...(benchEntries ? [build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.bench.js`), define: { __DEV__: 'false', __BENCH__: 'true' }, plugins: [external] })] : []),
   ]),
 );
+
+// Worker entries (`workerEntries`) run in their own global scope, so they bundle everything they
+// import, dependencies included, into one self-contained module; hosts load them by URL.
+await Promise.all(
+  (pkg.workerEntries ?? []).map((name) =>
+    build({ ...common, entryPoints: [resolve(pkgDir, `src/${name}.ts`)], outfile: resolve(pkgDir, `dist/${name}.js`), external: [], platform: 'browser', define: { __DEV__: 'false', __BENCH__: 'false' }, minify: true }),
+  ),
+);
+
+// Assets served beside the bundles (`distFiles`: dist name to a file resolved from the package).
+const pkgRequire = createRequire(resolve(pkgDir, 'package.json'));
+for (const [name, from] of Object.entries(pkg.distFiles ?? {})) copyFileSync(pkgRequire.resolve(from), resolve(pkgDir, 'dist', name));
 
 const tsc = resolve(dirname(require.resolve('typescript/package.json')), 'bin/tsc');
 execFileSync(process.execPath, [tsc, '-p', resolve(pkgDir, 'tsconfig.build.json')], { stdio: 'inherit' });

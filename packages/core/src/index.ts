@@ -82,8 +82,10 @@ export { FrameScheduler, IDLE_SLICE_MS, type FrameBudgetGroup, type FrameClient,
 export * from './frame/stats.js';
 
 // Rendering (plan §6, §7)
-export { GlyphAtlas, type AtlasFont } from './render/atlas.js';
+export { GLYPH_COLOR, GlyphAtlas, type AtlasFont } from './render/atlas.js';
 export { GpuDevice, type GpuDeviceOptions } from './render/device.js';
+export { canvas2dRenderer, type Canvas2DFactory, type RenderDevice } from './render/renderer.js';
+export { RECT_FLOATS } from './render/surface.js';
 export { InstanceStreams, MAX_CLASS, MERGE_GAP, MIN_CLASS, STREAM_CELL, STREAM_COUNT, STREAM_FG, STREAM_GLYPH } from './render/instances.js';
 export { Surface } from './render/surface.js';
 
@@ -116,7 +118,7 @@ export {
 export type { PassStat } from './gpu/graph.js';
 
 // View (plan §9.5, §9.6)
-export { EditorView, type ContextMenuListener, type EditorViewConfig, type FrameHold, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { EditorView, type ContextMenuListener, type EditorViewConfig, type FrameHold, type ScrollbarOptions, statsOverlayView, type StatsOverlayFactory, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
 export { classRunAt, extendByUnit, type ContextMenuInfo, type MouseOptions } from './view/mouse.js';
 export { CLIPBOARD_MIME, copyLinesPayload, copyPayload, cutSpec, pasteSpec, readPayload, type ClipboardPayload } from './view/clipboard.js';
 export { contextKey, ContextKeys, detectPlatform, type ContextKeyInfo, type ContextKeySpec, type ContextKeyType, type ContextListener, type ContextValue } from './view/context-keys.js';
