@@ -20,16 +20,39 @@ class FakeView {
   idle: { _idle(deadline: number): boolean }[] = [];
   frames = 0;
   visibleLines = { from: 0, to: 40 };
-  scheduler = { requestIdle: (t: { _idle(deadline: number): boolean }) => void (this.idle.includes(t) || this.idle.push(t)) };
+  /** Host time in ms: it only moves when `drain` jumps to the next timer. */
+  time = 0;
+  timers: { due: number; cb: () => void; id: number }[] = [];
+  private _nextTimer = 1;
+  scheduler = {
+    requestIdle: (t: { _idle(deadline: number): boolean }) => void (this.idle.includes(t) || this.idle.push(t)),
+    host: {
+      now: () => this.time,
+      setTimer: (cb: () => void, ms: number) => {
+        const id = this._nextTimer++;
+        this.timers.push({ due: this.time + ms, cb, id });
+        return id;
+      },
+      clearTimer: (id: number) => void (this.timers = this.timers.filter((x) => x.id !== id)),
+    },
+  };
   constructor(public state: EditorState) {}
   requestFrame(): void {
     this.frames++;
   }
-  /** Runs idle tasks until they finish. */
+  /** Runs idle tasks until they finish, then jumps to and fires pending timers (more idle work may follow). */
   drain(): void {
-    for (let guard = 0; this.idle.length > 0 && guard < 10_000; guard++) {
-      const t = this.idle.shift()!;
-      if (t._idle(performance.now() + 50)) this.idle.push(t);
+    for (let guard = 0; guard < 10_000; guard++) {
+      const t = this.idle.shift();
+      if (t !== undefined) {
+        if (t._idle(performance.now() + 50)) this.idle.push(t);
+        continue;
+      }
+      if (this.timers.length === 0) break;
+      this.timers.sort((x, y) => x.due - y.due);
+      const next = this.timers.shift()!;
+      this.time = Math.max(this.time, next.due);
+      next.cb();
     }
   }
 }
