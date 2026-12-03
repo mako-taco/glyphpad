@@ -108,8 +108,15 @@ function mount(): void {
 
 async function loadFont(): Promise<void> {
   try {
-    const face = new FontFace(FAMILY, `url(${new URL('./fonts/JetBrainsMono-Regular.woff2', import.meta.url).href})`);
-    document.fonts.add(await face.load());
+    // Bold and italic faces for syntax styles (§6.1); without them the browser synthesizes both.
+    const faces = [
+      ['Regular', 'normal', 'normal'],
+      ['Bold', 'bold', 'normal'],
+      ['Italic', 'normal', 'italic'],
+      ['BoldItalic', 'bold', 'italic'],
+    ] as const;
+    const loaded = await Promise.all(faces.map(([file, weight, style]) => new FontFace(FAMILY, `url(${new URL(`./fonts/JetBrainsMono-${file}.woff2`, import.meta.url).href})`, { weight, style }).load()));
+    for (const face of loaded) document.fonts.add(face);
   } catch {
     // The editor measures whichever monospace font it gets.
   }

@@ -1310,6 +1310,20 @@ const tests: Record<string, () => Promise<void>> = {
     }
   },
 
+  async fontStyleGoldens() {
+    // §6.1: bold, italic and bold-italic glyphs from mark decorations; italic overhang isn't clipped,
+    // and bold and italic from two overlapping marks combine.
+    const doc = ['bold: fn(x) => {[]} Wjgy', 'ital: fn(x) => {[]} Wjgy', 'both: fn(x) => {[]} Wjgy', 'mixed: regular BOLDboth italic Wjgy'].join('\n');
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc, width: 420, height: 100, ext: ['sink', 'fontStyles'] });
+      const err = await golden(ctx, `font-styles-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
   async highlightGoldens() {
     // §16: Lezer JavaScript highlighting with the light and dark syntax themes.
     for (const dpr of [1, 2]) {
