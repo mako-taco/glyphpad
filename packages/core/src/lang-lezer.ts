@@ -13,8 +13,16 @@ import { type Input, NodeProp, type Parser, type PartialParse, type SyntaxNode, 
 import { getStyleTags, type Tag, tags as t } from '@lezer/highlight';
 import {
   type ChangeSet,
+  bracketMatcher,
+  type CommandInfo,
+  commands,
   commentTokens,
-  type EditorState,
+  EditorState,
+  indentService,
+  SelectionBuilder,
+  type SelectionSet,
+  StateEffectType,
+  type StateCommand,
   type EditorView,
   type Extension,
   Facet,
@@ -160,6 +168,8 @@ export interface LezerConfig {
   readonly name?: string;
   /** Line comment token for `toggleLineComment`, for example `//`. */
   readonly lineComment?: string;
+  /** Indent new lines from the syntax tree (`lezerIndentation`). Default true. */
+  readonly indent?: boolean;
 }
 
 /** A configured language: its parse field and its highlighting plugin. */
@@ -192,6 +202,9 @@ export class LezerLanguage {
       language.of(this),
       this.field,
       config.lineComment !== undefined ? commentTokens.of({ line: config.lineComment }) : [],
+      config.indent === false ? [] : indentService.of(lezerIndentation),
+      bracketMatcher.of(lezerBracketMatch),
+      syntaxCommands,
       ViewPlugin.define((view) => new LezerHighlight(view, this), { decorations: (p) => p.window.set }),
     ];
   }
@@ -550,3 +563,184 @@ class LezerHighlight implements IdleTask {
 
 /** Node props plugins may want with the tree (re-exported so they share this copy of @lezer/common). */
 export { NodeProp, Tree };
+
+// --- Syntax-aware commands (§16, M7): expand and shrink selection, smart indentation ------------
+
+const selectionHistory = StateEffectType.define<SelectionSet | null>();
+
+/** Selections that `expandSelection` grew from, so `shrinkSelection` can go back. Any other selection change clears them. */
+const expandStack = StateField.define<readonly SelectionSet[]>({
+  name: 'expandStack',
+  create: () => [],
+  update(stack, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(selectionHistory)) continue;
+      const prev = e.value;
+      return prev === null ? stack.slice(0, -1) : [...stack, prev];
+    }
+    return tr.selectionSet || tr.docChanged ? (stack.length === 0 ? stack : []) : stack;
+  },
+});
+
+/** @cold True for a node made of one bracket character. */
+function isBracket(node: SyntaxNode, open: boolean): boolean {
+  if (node.to - node.from !== 1) return false;
+  const n = node.name;
+  return open ? n === '{' || n === '(' || n === '[' : n === '}' || n === ')' || n === ']';
+}
+
+/**
+ * @cold The smallest syntax range strictly larger than `[from, to)`: a node, or the inside of a
+ * bracketed node (between its brackets) before the node itself.
+ */
+function expandRange(tree: LezerTree, from: number, to: number, out: Float64Array): boolean {
+  for (let node: SyntaxNode | null = tree.resolveInner(from, 1); node !== null; node = node.parent) {
+    if (node.from > from || node.to < to) {
+      // resolveInner(from, 1) can pick a node starting at `from` that ends before `to`: climb on.
+      continue;
+    }
+    const first = node.firstChild;
+    const last = node.lastChild;
+    if (first !== null && last !== null && first !== last && isBracket(first, true) && isBracket(last, false)) {
+      const a = first.to;
+      const b = last.from;
+      if (a <= from && b >= to && (a < from || b > to)) {
+        out[0] = a;
+        out[1] = b;
+        return true;
+      }
+    }
+    if (node.from < from || node.to > to) {
+      out[0] = node.from;
+      out[1] = node.to;
+      return true;
+    }
+  }
+  return false;
+}
+
+const expandOut = new Float64Array(2);
+
+/** Grows every range to the enclosing syntax node (VS Code's Expand Selection). */
+export const expandSelection: StateCommand = (target) => {
+  const state = target.state;
+  const sel = state.selection;
+  const tree = ensureSyntaxTree(state, sel.max, 200);
+  if (tree === null || tree.length === 0) return false;
+  const b = new SelectionBuilder();
+  let grew = false;
+  for (let i = 0; i < sel.count; i++) {
+    const from = sel.from(i);
+    const to = sel.to(i);
+    if (expandRange(tree, from, to, expandOut)) {
+      b.add(expandOut[0]!, expandOut[1]!);
+      grew = true;
+    } else {
+      b.add(sel.anchor(i), sel.head(i));
+    }
+  }
+  if (!grew) return false;
+  target.dispatch(state.update({ selection: b.finish(sel.main), effects: selectionHistory.of(sel), userEvent: 'select.expand' }));
+  return true;
+};
+
+/** Returns to the selection before the last `expandSelection`. */
+export const shrinkSelection: StateCommand = (target) => {
+  const state = target.state;
+  const stack = state.field(expandStack, false);
+  if (stack === undefined || stack.length === 0) return false;
+  target.dispatch(state.update({ selection: stack[stack.length - 1]!, effects: selectionHistory.of(null), userEvent: 'select.shrink' }));
+  return true;
+};
+
+/** @cold Indentation columns of a line (tabs expanded). */
+function lineIndentCols(state: EditorState, line: number): number {
+  const doc = state.doc;
+  const start = doc.lineStart(line);
+  const end = doc.lineEnd(line);
+  const tab = state.tabSize;
+  let col = 0;
+  for (let p = start; p < end; p++) {
+    const c = doc.charCodeAt(p);
+    if (c === 32) col++;
+    else if (c === 9) col += tab - (col % tab);
+    else break;
+  }
+  return col;
+}
+
+/** @cold Width of one indent unit in columns. */
+function unitCols(state: EditorState): number {
+  const unit = state.facet(EditorState.indentUnit);
+  return unit === '\t' ? state.tabSize : unit.length;
+}
+
+/**
+ * @cold Tree-based indentation for a line starting at `pos` (the `indentService` contract): one
+ * unit deeper than the line that opens the innermost enclosing bracketed node, or that line's own
+ * indentation when the new line starts with the node's closing bracket. Inside strings and
+ * comments, and outside any bracketed node, it defers (null).
+ */
+export function lezerIndentation(state: EditorState, pos: number, empty: boolean): number | null {
+  const tree = ensureSyntaxTree(state, pos, 50);
+  if (tree === null || tree.length === 0) return null;
+  const doc = state.doc;
+  const inner = tree.resolveInner(pos, -1);
+  if (inner.from < pos && inner.to > pos && /String|Comment|Template/.test(inner.name)) return null;
+  // Start at the last token before `pos`, so an unclosed node (an error recovery that ends at its
+  // last token, before the line break) still encloses the new line.
+  let p = pos;
+  while (p > 0) {
+    const c = doc.charCodeAt(p - 1);
+    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+    p--;
+  }
+  for (let node: SyntaxNode | null = tree.resolveInner(p, -1); node !== null; node = node.parent) {
+    const first = node.firstChild;
+    if (first === null || !isBracket(first, true) || first.to > pos) continue;
+    const last = node.lastChild;
+    const closed = last !== null && last !== first && isBracket(last, false);
+    if (closed && last.from < pos) continue;
+    const base = lineIndentCols(state, doc.lineNumberAt(first.from));
+    return !empty && closed && last.from === pos ? base : base + unitCols(state);
+  }
+  return null;
+}
+
+/**
+ * @cold Tree-based bracket matching (the `bracketMatcher` contract): a bracket token's partner is
+ * the other bracket of its parent node. A bracket character inside a string or comment is no
+ * bracket (-2); where the tree has no bracket token, the textual scan decides (null).
+ */
+export function lezerBracketMatch(state: EditorState, pos: number): number | null {
+  const tree = ensureSyntaxTree(state, pos + 1, 20);
+  if (tree === null || tree.length === 0) return null;
+  const node = tree.resolveInner(pos, 1);
+  if (node.from === pos && node.to === pos + 1 && (isBracket(node, true) || isBracket(node, false))) {
+    const parent = node.parent;
+    if (parent === null) return -1;
+    if (isBracket(node, true)) {
+      const last = parent.lastChild;
+      return last !== null && last.from > pos && isBracket(last, false) ? last.from : -1;
+    }
+    const first = parent.firstChild;
+    return first !== null && first.from < pos && isBracket(first, true) ? first.from : -1;
+  }
+  const inner = tree.resolveInner(pos, 1);
+  return /String|Comment|Template|RegExp/.test(inner.name) ? -2 : null;
+}
+
+/** The commands every Lezer language registers. */
+export const syntaxCommandInfos: readonly CommandInfo[] = [
+  { id: 'editor.expandSelection', title: 'Expand Selection', category: 'selection', run: expandSelection },
+  {
+    id: 'editor.shrinkSelection',
+    title: 'Shrink Selection',
+    category: 'selection',
+    run: shrinkSelection,
+    isEnabled: (s) => (s.field(expandStack, false)?.length ?? 0) > 0,
+  },
+];
+
+/** Registered by every Lezer language: tree-based selection commands and their history. */
+const syntaxCommands: Extension = [expandStack, commands.of(syntaxCommandInfos)];

@@ -132,7 +132,43 @@ export const insertNewline: StateCommand = (target) =>
 
 const BRACKET_PAIRS = '()[]{}';
 
-/** Newline with the current line's indentation; between brackets, opens an indented line. */
+/**
+ * Smart indentation (§16): the indentation column of a line that would start at `pos`, from a
+ * language (glyphpad/lang-lezer provides one from the syntax tree), or null to copy the current
+ * line's. With `empty`, the new line holds nothing (the text after `pos` goes to a further line).
+ * The first service that answers wins.
+ */
+export const indentService = Facet.define<(state: EditorState, pos: number, empty: boolean) => number | null>({ name: 'indentService' });
+
+/**
+ * Syntax-aware bracket matching (§16): for the bracket character at `pos`, its partner's position,
+ * -1 when it has none, -2 when the syntax says it isn't a bracket (in a string or comment), or null
+ * to fall back to a textual scan. glyphpad/lang-lezer provides one from the syntax tree.
+ */
+export const bracketMatcher = Facet.define<(state: EditorState, pos: number) => number | null>({ name: 'bracketMatcher' });
+
+/** @cold The language's indentation column for a line starting at `pos`, or null. */
+export function getIndentation(state: EditorState, pos: number, empty = false): number | null {
+  const services = state.facet(indentService);
+  for (let i = 0; i < services.length; i++) {
+    const col = services[i]!(state, pos, empty);
+    if (col !== null) return col;
+  }
+  return null;
+}
+
+/** @cold Whitespace for an indentation column: tabs then spaces when the unit is a tab, else spaces. */
+export function indentString(state: EditorState, col: number): string {
+  if (col <= 0) return '';
+  if (state.facet(EditorState.indentUnit) !== '\t') return ' '.repeat(col);
+  const tab = state.tabSize;
+  return '\t'.repeat(Math.floor(col / tab)) + ' '.repeat(col % tab);
+}
+
+/**
+ * Newline with indentation: the language's (`indentService`) when there is one, otherwise the
+ * current line's. Between brackets, opens an indented line.
+ */
 export const insertNewlineAndIndent: StateCommand = (target) =>
   editRanges(target, 'input.newline', (state, i) => {
     const doc = state.doc;
@@ -140,14 +176,24 @@ export const insertNewlineAndIndent: StateCommand = (target) =>
     const to = state.selection.to(i);
     const line = doc.lineNumberAt(from);
     const start = doc.lineStart(line);
-    const indent = doc.sliceString(start, start + Math.min(indentLength(doc, line), from - start));
+    // Whitespace after the cursor moves to the new line's indentation, not after it.
+    let end = to;
+    const lineEnd = doc.lineEnd(doc.lineNumberAt(to));
+    while (end < lineEnd && (doc.charCodeAt(end) === 32 || doc.charCodeAt(end) === 9)) end++;
+    const smart = state.facet(indentService).length > 0;
+    const copied = doc.sliceString(start, start + Math.min(indentLength(doc, line), from - start));
     const before = from > 0 ? BRACKET_PAIRS.indexOf(String.fromCharCode(doc.charCodeAt(from - 1))) : -1;
-    const after = to < doc.length ? doc.charCodeAt(to) : -1;
+    const after = end < doc.length ? doc.charCodeAt(end) : -1;
     if (before >= 0 && before % 2 === 0 && after === BRACKET_PAIRS.charCodeAt(before + 1)) {
-      const inner = indent + state.facet(EditorState.indentUnit);
-      edit(from, to, '\n' + inner + '\n' + indent, from + 1 + inner.length);
+      const innerCol = smart ? getIndentation(state, from, true) : null;
+      const outerCol = smart ? getIndentation(state, end) : null;
+      const inner = innerCol !== null ? indentString(state, innerCol) : copied + state.facet(EditorState.indentUnit);
+      const outer = outerCol !== null ? indentString(state, outerCol) : copied;
+      edit(from, end, '\n' + inner + '\n' + outer, from + 1 + inner.length);
     } else {
-      edit(from, to, '\n' + indent, from + 1 + indent.length);
+      const col = smart ? getIndentation(state, end, end >= lineEnd) : null;
+      const indent = col !== null ? indentString(state, col) : copied;
+      edit(from, smart ? end : to, '\n' + indent, from + 1 + indent.length);
     }
   });
 

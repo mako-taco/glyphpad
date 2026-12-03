@@ -1,9 +1,10 @@
 // glyphpad/brackets (plan §8.9): bracket matching and auto-closing brackets, on the public API only.
-// Matching is textual (no syntax tree yet): brackets inside strings and comments count. Tree-based
-// matching comes with syntax trees (M7).
+// Matching asks the language first (`bracketMatcher`, from the syntax tree with glyphpad/lang-lezer),
+// which skips brackets in strings and comments; without one it is a textual scan.
 import {
   charClass,
   CLASS_WORD,
+  bracketMatcher,
   type CommandTarget,
   EditorState,
   type EditorView,
@@ -91,6 +92,7 @@ class MatchState {
     const sel = state.selection;
     const doc = state.doc;
     const codes = this.codes;
+    const matchers = state.facet(bracketMatcher);
     let n = 0;
     const count = Math.min(sel.count, MAX_CURSORS);
     for (let i = 0; i < count; i++) {
@@ -103,8 +105,10 @@ class MatchState {
         k = bracketIndex(codes, doc.charCodeAt(at));
       }
       if (k < 0) continue;
+      const syntax = matchers.length > 0 ? matchers[0]!(state, at) : null;
+      if (syntax === -2) continue;
       this.pos[n * 2] = at;
-      this.pos[n * 2 + 1] = matchBracketAt(doc, at, codes, k, this.maxScan);
+      this.pos[n * 2 + 1] = syntax !== null ? syntax : matchBracketAt(doc, at, codes, k, this.maxScan);
       n++;
     }
     this.count = n;
