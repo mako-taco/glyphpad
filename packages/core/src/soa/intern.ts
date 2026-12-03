@@ -35,6 +35,8 @@ export const STYLE_ITALIC = 2;
 export const STYLE_UNDERLINE = 4;
 export const STYLE_SQUIGGLE = 8;
 export const STYLE_STRIKE = 16;
+/** A line decoration: the background covers whole lines (§8.4). */
+export const STYLE_LINE = 32;
 
 export interface StyleSpec {
   /** CSS hex color: #rgb, #rgba, #rrggbb or #rrggbbaa. */
@@ -44,6 +46,8 @@ export interface StyleSpec {
   readonly fontStyle?: 'normal' | 'italic';
   readonly underline?: 'none' | 'solid' | 'squiggle';
   readonly strikethrough?: boolean;
+  /** Line decoration: the background spans every line the range touches. */
+  readonly wholeLine?: boolean;
 }
 
 /**
@@ -71,6 +75,7 @@ export class StyleTable {
     if (spec.underline === 'solid') flags |= STYLE_UNDERLINE;
     if (spec.underline === 'squiggle') flags |= STYLE_SQUIGGLE;
     if (spec.strikethrough) flags |= STYLE_STRIKE;
+    if (spec.wholeLine) flags |= STYLE_LINE;
     const key = `${fg}|${bg}|${flags}`;
     const existing = this._keys.get(key);
     if (existing !== undefined) return existing;

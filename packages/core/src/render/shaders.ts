@@ -5,7 +5,7 @@
 export const GLYPH_VS = `#version 300 es
 precision highp float;
 precision highp int;
-layout(location = 0) in uint aCell;   // col (u16) | rowSlot (u16) << 16
+layout(location = 0) in uint aCell;   // col (u15) | gutter << 15 | rowSlot (u16) << 16
 layout(location = 1) in uint aGlyph;  // glyph table index; 0 draws nothing
 layout(location = 2) in uint aFg;
 uniform highp usampler2D uGlyphs;     // RGBA16UI: atlas x, y, page, cells | flags << 8
@@ -16,6 +16,7 @@ uniform vec2 uFrac;                   // sub-cell scroll in device px
 uniform vec2 uOrigin;                 // text area origin in device px
 uniform vec2 uCell;                   // cell width, line height in device px
 uniform float uPad;                   // atlas slot padding on each side
+uniform int uGutter;                  // 1 draws gutter instances (fixed columns, no horizontal scroll)
 out vec2 vUv;
 flat out uint vFlags;
 flat out int vLayer;
@@ -23,16 +24,17 @@ flat out vec4 vFg;
 void main() {
   uint slot = aCell >> 16u;
   ivec2 row = texelFetch(uRows, ivec2(int(slot & 1023u), int(slot >> 10u)), 0).xy;
-  if (aGlyph == 0u || row.y < 0) {
+  bool gutter = (aCell & 0x8000u) != 0u;
+  if (aGlyph == 0u || row.y < 0 || gutter != (uGutter == 1)) {
     gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
     return;
   }
   uvec4 g = texelFetch(uGlyphs, ivec2(int(aGlyph & 1023u), int(aGlyph >> 10u)), 0);
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
   vec2 size = vec2(float(g.w & 3u) * uCell.x + 2.0 * uPad, uCell.y);
-  float col = float(row.y + int(aCell & 0xffffu) - uTop.y);
+  float col = gutter ? float(aCell & 0x7fffu) : float(row.y + int(aCell & 0x7fffu) - uTop.y);
   float line = float(row.x - uTop.x);
-  vec2 p = uOrigin + vec2(col * uCell.x - uFrac.x - uPad, line * uCell.y - uFrac.y) + corner * size;
+  vec2 p = uOrigin + vec2(col * uCell.x - (gutter ? 0.0 : uFrac.x) - uPad, line * uCell.y - uFrac.y) + corner * size;
   vUv = vec2(g.xy) + corner * size;
   vLayer = int(g.z);
   vFlags = g.w >> 8u;

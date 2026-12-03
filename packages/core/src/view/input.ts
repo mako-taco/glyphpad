@@ -351,7 +351,9 @@ export class InputController {
     this._dirty = true;
     if (type === 'insertText') {
       const text = e.data ?? e.dataTransfer?.getData('text/plain') ?? '';
-      if (text.length > 0) view.exec(id, { text });
+      if (text.length === 0) return;
+      const sel = view.state.selection;
+      if (!view._handleInput(sel.from(sel.main), sel.to(sel.main), text)) view.exec(id, { text });
     } else view.exec(id);
     view.requestFrame();
   }

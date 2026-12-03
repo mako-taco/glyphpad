@@ -35,7 +35,9 @@ import type { FrameGraph } from '../gpu/graph.js';
 import { frameGraphModule } from '../render/pass.js';
 import { InstanceStreams, STREAM_CELL, STREAM_FG, STREAM_GLYPH } from '../render/instances.js';
 import { RECT_FLOATS, Surface } from '../render/surface.js';
+import { parseColor, STYLE_LINE, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE } from '../soa/intern.js';
 import { ChunkedLineTable, type LineColumn } from '../soa/line-table.js';
+import { RangeCursor, type RangeSet } from '../soa/range-set.js';
 import type { Extension } from '../state/extension.js';
 import { EditorState, Transaction, type TransactionSpec } from '../state/transaction.js';
 import type { TextBuffer } from '../text/piece-tree.js';
@@ -47,6 +49,27 @@ import { easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGe
 import { StatsOverlay } from './stats-overlay.js';
 import { lightTheme, type ResolvedTheme, resolveTheme, type Theme } from './theme.js';
 import { ViewCommandRegistry } from './view-commands.js';
+import {
+  Decoration,
+  decorations,
+  type DomEventHandler,
+  domEventHandlers,
+  exceptionSink,
+  type GutterSpec,
+  gutters,
+  inputHandler,
+  type LayerSink,
+  logException,
+  mouseSelectionStyle,
+  type MouseSelectionStyle,
+  type PluginValue,
+  renderLayer,
+  styles,
+  updateListener,
+  type ViewPlugin,
+  viewPlugin,
+  ViewUpdate,
+} from './plugin.js';
 
 // EditorView (plan §3.1, §5, §7, §9.5, §9.6): the frame loop and grid renderer for one editor.
 //
@@ -136,6 +159,10 @@ const PAL_SELECTION = 2;
 const PAL_SELECTION_INACTIVE = 3;
 const PAL_CARET = 4;
 const PAL_COMPOSITION = 5;
+/** Rectangles whose color is written after `_cellRect` (decorations, render layers). */
+const PAL_RAW = 6;
+const GUTTER_BIT = 0x8000;
+const MAX_GUTTER = 64;
 
 const CTX_KEYS: readonly (readonly [string, 'boolean' | 'number' | 'string', string])[] = [
   ['editorFocus', 'boolean', 'The editor has keyboard focus'],
@@ -185,7 +212,7 @@ export class EditorView implements FrameClient, IdleTask {
   readonly _budget: FrameBudgetGroup;
 
   private _theme: ResolvedTheme;
-  private readonly _palette = new Uint32Array(6);
+  private readonly _palette = new Uint32Array(7);
   private readonly _font: FontOptions;
   private readonly _ownsDevice: boolean;
   private readonly _overscan: number;
@@ -289,12 +316,65 @@ export class EditorView implements FrameClient, IdleTask {
   private _selCount = 0;
   /** Per range: from line, from column, to line, to column, head line, head column. */
   private _selGeo = new Int32Array(6 * 8);
+  // Extensions (§8.2–§8.7): plugin instances, the reused update, decorations and gutters.
+  private _plugins: { readonly plugin: ViewPlugin; value: PluginValue | null }[] = [];
+  private _pluginSpecs: readonly ViewPlugin[] = [];
+  private _extConfig: unknown = null;
+  private readonly _pu: ViewUpdate;
+  private readonly _lu: ViewUpdate;
+  private _puTop = -1;
+  private _puEnd = -1;
+  private _puFocus = false;
+  private _updating = false;
+  private readonly _deferred: Transaction[] = [];
+  private readonly _domTypes = new Set<string>();
+  private _decoSets: RangeSet[] = [];
+  private _decoPrev: RangeSet[] = [];
+  private _decoCount = 0;
+  private readonly _deco = new RangeCursor();
+  private _gutters: readonly GutterSpec[] = [];
+  private readonly _gutterX = new Int32Array(9);
+  private readonly _gutterW = new Int32Array(8);
+  private readonly _gutterColor = new Uint32Array(8);
+  private _gutterCols = 0;
+  private _gutterLines = -1;
+  private _gutterDeps = false;
+  private readonly _gutterText = new Uint32Array(MAX_GUTTER);
+  private readonly _gCol = new Uint16Array(8 * MAX_GUTTER);
+  private readonly _gGlyph = new Uint32Array(8 * MAX_GUTTER);
+  private readonly _gFg = new Uint32Array(8 * MAX_GUTTER);
+  private _gutterState: EditorState | null = null;
+  private _layers: readonly { readonly under?: boolean; build: (view: EditorView, sink: LayerSink, a: number, b: number) => void }[] = [];
+  private _sinkN = 0;
+  private readonly _sink: LayerSink;
+  /** The style table decoration values index (§8.4). */
+  readonly styles = styles;
+
   /** Change visitor, created once (MEM-2). */
   private readonly _markChanged = (_fromA: number, _toA: number, fromB: number, toB: number): void => this._markLinesChanged(fromB, toB);
 
   constructor(config: EditorViewConfig = {}) {
     this.state = config.state ?? EditorState.create({ doc: config.doc ?? '', extensions: config.extensions ?? [] });
     this.commands = new ViewCommandRegistry(this);
+    this._pu = new ViewUpdate(this);
+    this._lu = new ViewUpdate(this);
+    this._sink = {
+      cells: (line, c0, c1, color, h = 0) => {
+        this._sinkN = this._raw(this._sinkN, this._cellRect(this._sinkN, line, c0, c1, 0, h, PAL_RAW), color);
+      },
+      range: (from, to, color) => {
+        const doc = this.state.doc;
+        const line = doc.lineNumberAt(from);
+        const start = doc.lineStart(line);
+        const tab = this.state.tabSize;
+        const c0 = cellColumnAt(doc, start, from, tab);
+        const c1 = cellColumnAt(doc, start, Math.min(to, doc.lineEnd(line)), tab);
+        this._sinkN = this._raw(this._sinkN, this._cellRect(this._sinkN, line, c0, c1, 0, 0, PAL_RAW), color);
+      },
+      rect: (x, y, w, h, color) => {
+        this._sinkN = this._raw(this._sinkN, this._rectAt(this._sinkN, x | 0, y | 0, w | 0, h | 0, PAL_RAW), color);
+      },
+    };
     this.scheduler = FrameScheduler.of(globalThis.document);
     this._font = { ...config.font };
     this._theme = resolveTheme({ ...lightTheme, ...config.theme });
@@ -394,10 +474,15 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** @hot Event clock: takes the new state; rendering happens on the next frame. */
   update(tr: Transaction): void {
+    if (this._updating) {
+      this._deferred.push(tr);
+      return;
+    }
     if (this._input.composing && tr.annotation(Transaction.composition) !== true) tr = this._endCompositionFor(tr);
     const before = this.state.doc;
     const prev = this.state;
     this.state = tr.state;
+    if (this._plugins.length > 0) this._pu.transactions.push(tr);
     const d = this._dirty.front;
     d.transactions++;
     if (tr.docChanged) d.addChange(tr.changes, before);
@@ -412,6 +497,29 @@ export class EditorView implements FrameClient, IdleTask {
     }
     this.scheduler.request(this);
     this._afterUpdate();
+    const listeners = tr.state.facet(updateListener);
+    if (listeners.length > 0) this._notify(listeners, tr, prev);
+  }
+
+  /** @cold Event-clock update listeners (§8.7): one transaction each, errors to the exception sink. */
+  private _notify(listeners: readonly ((u: ViewUpdate) => void)[], tr: Transaction, prev: EditorState): void {
+    const u = this._lu;
+    u.state = tr.state;
+    u.startState = prev;
+    u.transactions.length = 0;
+    u.transactions.push(tr);
+    u.docChanged = tr.docChanged;
+    u.selectionSet = tr.docChanged || tr.state.selection !== prev.selection;
+    u.configChanged = tr.state.config !== prev.config;
+    u.viewportChanged = u.focusChanged = u.geometryChanged = false;
+    for (let i = 0; i < listeners.length; i++) {
+      try {
+        listeners[i]!(u);
+      } catch (e) {
+        logException(tr.state, e, 'updateListener');
+      }
+    }
+    u.transactions.length = 0;
   }
 
   /**
@@ -632,13 +740,32 @@ export class EditorView implements FrameClient, IdleTask {
     return this._frame;
   }
 
+  /** The value of a view plugin in this view, or null when it isn't configured or failed. */
+  plugin<V extends PluginValue>(plugin: ViewPlugin<V>): V | null {
+    for (let i = 0; i < this._plugins.length; i++) if (this._plugins[i]!.plugin === (plugin as unknown)) return this._plugins[i]!.value as V | null;
+    return null;
+  }
+
+  /** Render layers (§8.2) changed outside a transaction: rebuild the rectangles next frame. */
+  requestLayers(): void {
+    this._dirty.front.flags |= DIRTY_SELECTION;
+    this.scheduler.request(this);
+  }
+
+  /** First and last line in the text area (the last may be partly visible). */
+  get visibleLines(): { readonly from: number; readonly to: number } {
+    const top = this.surface.topLine;
+    return { from: top, to: Math.min(this.state.doc.lineCount - 1, top + this.visibleLineCount) };
+  }
+
   /** Errors of disabled render passes, by pass id. */
   get passErrors(): ReadonlyMap<string, string> {
     return this._graph?.errors ?? EMPTY_ERRORS;
   }
 
   /** @cold Called by the frame graph when a pass is disabled after an error. */
-  _passFailed(_id: string, _message: string): void {
+  _passFailed(id: string, message: string): void {
+    if (this.state.facet(exceptionSink).length > 0) logException(this.state, new Error(message), `pass:${id}`);
     const list = this._listeners.passerror;
     for (let i = 0; i < list.length; i++) list[i]!(this);
     this.scheduler.request(this);
@@ -661,6 +788,7 @@ export class EditorView implements FrameClient, IdleTask {
   /** Changes the theme colors. */
   setTheme(theme: Partial<Theme>): void {
     this._theme = resolveTheme({ ...lightTheme, ...theme });
+    this._gutterLines = -1;
     this._fillPalette();
     this.surface.background = this._theme.background;
     this.surface.gamma = this._theme.gamma;
@@ -687,6 +815,8 @@ export class EditorView implements FrameClient, IdleTask {
     this.scheduler.unregister(this);
     for (const f of this._cleanup) f();
     this.setStatsOverlay(false);
+    for (let i = this._plugins.length - 1; i >= 0; i--) this._destroyPlugin(this._plugins[i]!);
+    this._plugins = [];
     const device = this.device;
     this._dropGraph();
     this.surface.destroy();
@@ -1009,6 +1139,10 @@ export class EditorView implements FrameClient, IdleTask {
     st.mark(STAGE_DRAIN);
 
     this._viewUpdate(d);
+    if (this.state.config !== this._extConfig) this._syncExtensions(d);
+    if (this._plugins.length > 0) this._runPlugins(d);
+    if (this._gutters.length > 0) this._checkGutters(d);
+    this._collectDecorations(d);
     st.mark(STAGE_UPDATE);
 
     const dirtyRows = this._layout(d);
@@ -1069,6 +1203,7 @@ export class EditorView implements FrameClient, IdleTask {
     } else if (g !== null && g.slotCount === 0 && g.targetsAlive === 0) {
       this._dropGraph();
     }
+    if (this._deferred.length > 0) this._flushDeferred();
   }
 
   /** @cold The configuration changed: the frame graph takes its passes (§7.5.5). */
@@ -1297,7 +1432,10 @@ export class EditorView implements FrameClient, IdleTask {
     s.height = Math.max(1, Math.round(h * m.dpr));
     if (this.canvas.width !== s.width) this.canvas.width = s.width;
     if (this.canvas.height !== s.height) this.canvas.height = s.height;
-    s.textX = Math.round(this._padCss * m.dpr);
+    const pad = Math.round(this._padCss * m.dpr);
+    const gutterW = this._gutterCols > 0 ? Math.round(this._gutterCols * m.cellW) + pad : 0;
+    s.gutterX = gutterW > 0 ? pad : -1;
+    s.textX = gutterW + pad;
     s.textY = 0;
     s.textW = Math.max(1, s.width - s.textX);
     s.textH = s.height;
@@ -1359,6 +1497,465 @@ export class EditorView implements FrameClient, IdleTask {
     this._maxCols = 0;
     this._maxLine = -1;
     this._widthLine = 0;
+  }
+
+  // --- Extensions -------------------------------------------------------------------------------
+
+  /** @cold The configuration changed: plugins, DOM handler types, gutters and render layers follow it. */
+  private _syncExtensions(d: DirtySet): void {
+    const state = this.state;
+    this._extConfig = state.config;
+    const specs = state.facet(viewPlugin);
+    if (specs !== this._pluginSpecs) {
+      const old = this._plugins.slice();
+      const next: { readonly plugin: ViewPlugin; value: PluginValue | null }[] = [];
+      if (old.length === 0) this._pu.startState = state;
+      this._updating = true;
+      for (const plugin of specs) {
+        const i = old.findIndex((p) => p.plugin === plugin);
+        if (i >= 0) {
+          next.push(old[i]!);
+          old.splice(i, 1);
+          continue;
+        }
+        let value: PluginValue | null = null;
+        try {
+          value = plugin.create(this);
+        } catch (e) {
+          logException(state, e, 'ViewPlugin.create');
+        }
+        next.push({ plugin, value });
+      }
+      this._updating = false;
+      for (let i = old.length - 1; i >= 0; i--) this._destroyPlugin(old[i]!);
+      this._plugins = next;
+      this._pluginSpecs = specs;
+      if (next.length === 0) this._pu.transactions.length = 0;
+    }
+    for (const h of state.facet(domEventHandlers)) for (const type in h) this._listenDom(type);
+    for (const p of this._plugins) {
+      const h = p.plugin.spec.eventHandlers;
+      if (h) for (const type in h) this._listenDom(type);
+    }
+    const gs = state.facet(gutters);
+    if (gs !== this._gutters) {
+      this._gutters = gs;
+      this._gutterLines = -1;
+      if (gs.length === 0 && this._gutterCols > 0) {
+        this._gutterCols = 0;
+        this._applySize();
+        d.flags |= DIRTY_ALL | DIRTY_SCROLLBARS;
+      }
+    }
+    this._layers = state.facet(renderLayer);
+    this._pu.configChanged = true;
+    d.flags |= DIRTY_SELECTION;
+  }
+
+  /** @cold */
+  private _destroyPlugin(p: { readonly plugin: ViewPlugin; value: PluginValue | null }): void {
+    const v = p.value;
+    p.value = null;
+    if (!v?.destroy) return;
+    try {
+      v.destroy();
+    } catch (e) {
+      logException(this.state, e, 'ViewPlugin.destroy');
+    }
+  }
+
+  /** @hot Stage 2: plugin updates with everything since the previous frame (§8.2). */
+  private _runPlugins(d: DirtySet): void {
+    const u = this._pu;
+    const top = this.surface.topLine | 0;
+    const end = (top + this.visibleLineCount) | 0;
+    const viewport = top !== this._puTop || end !== this._puEnd;
+    const focus = this._focused !== this._puFocus;
+    const geometry = (d.flags & DIRTY_SIZE) !== 0;
+    const trs = u.transactions;
+    if (trs.length === 0 && !viewport && !focus && !geometry && !u.configChanged) return;
+    let doc = false;
+    let sel = false;
+    for (let i = 0; i < trs.length; i++) {
+      const tr = trs[i]!;
+      if (tr.docChanged) doc = true;
+      if (tr.selectionSet || tr.docChanged) sel = true;
+    }
+    u.state = this.state;
+    u.docChanged = doc;
+    u.selectionSet = sel;
+    u.viewportChanged = viewport;
+    u.focusChanged = focus;
+    u.geometryChanged = geometry;
+    this._updating = true;
+    const plugins = this._plugins;
+    for (let i = 0; i < plugins.length; i++) {
+      const p = plugins[i]!;
+      const v = p.value;
+      if (v === null || v.update === undefined) continue;
+      try {
+        v.update(u);
+      } catch (e) {
+        logException(this.state, e, 'ViewPlugin.update');
+        this._destroyPlugin(p);
+      }
+    }
+    this._mouse.customUpdate(u);
+    this._updating = false;
+    trs.length = 0;
+    u.startState = this.state;
+    u.configChanged = false;
+    this._puTop = top;
+    this._puEnd = end;
+    this._puFocus = this._focused;
+  }
+
+  /**
+   * @cold Transactions dispatched while plugins ran, applied after the frame. One made stale by an
+   * earlier one is rebuilt when it changes no text, and dropped with an error when it does.
+   */
+  private _flushDeferred(): void {
+    const list = this._deferred.splice(0);
+    for (const tr of list) {
+      try {
+        if (tr.startState === this.state) this.update(tr);
+        else if (!tr.docChanged) {
+          this.update(this.state.update({ selection: tr.selectionSet ? tr.selection : undefined, effects: tr.effects, annotations: tr.annotations, scrollIntoView: tr.scrollIntoView, filter: false }));
+        } else throw new RangeError('a transaction dispatched during a plugin update was dropped: an earlier one changed the document');
+      } catch (e) {
+        logException(this.state, e, 'dispatch');
+      }
+    }
+  }
+
+  /** @cold Adds the capture listener for a DOM event type plugins handle. */
+  private _listenDom(type: string): void {
+    if (this._domTypes.has(type)) return;
+    this._domTypes.add(type);
+    const fn = (e: Event): void => this._domEvent(e);
+    this.dom.addEventListener(type, fn, { capture: true, passive: false });
+    this._cleanup.push(() => this.dom.removeEventListener(type, fn, { capture: true }));
+  }
+
+  /** @cold */
+  private _domEvent(e: Event): void {
+    const type = e.type;
+    for (const h of this.state.facet(domEventHandlers)) {
+      const f = h[type];
+      if (f && this._handled(f, null, e)) return;
+    }
+    for (const p of this._plugins) {
+      const f = p.plugin.spec.eventHandlers?.[type];
+      if (f && p.value !== null && this._handled(f as DomEventHandler, p.value, e)) return;
+    }
+  }
+
+  /** @cold */
+  private _handled(f: DomEventHandler, self: unknown, e: Event): boolean {
+    try {
+      if (f.call(self, e, this) !== true) return false;
+    } catch (err) {
+      logException(this.state, err, `domEventHandler:${e.type}`);
+      return false;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return true;
+  }
+
+  /** @cold Typed text from the input layer: true when an `inputHandler` took it (§8.7). */
+  _handleInput(from: number, to: number, text: string): boolean {
+    const hs = this.state.facet(inputHandler);
+    for (let i = 0; i < hs.length; i++) {
+      try {
+        if (hs[i]!(this, from, to, text)) return true;
+      } catch (e) {
+        logException(this.state, e, 'inputHandler');
+      }
+    }
+    return false;
+  }
+
+  /** @cold The custom drag-selection style for a primary pointer down, if any (§8.7). */
+  _selectionStyle(e: PointerEvent): MouseSelectionStyle | null {
+    const fs = this.state.facet(mouseSelectionStyle);
+    for (let i = 0; i < fs.length; i++) {
+      try {
+        const st = fs[i]!(this, e);
+        if (st) return st;
+      } catch (err) {
+        logException(this.state, err, 'mouseSelectionStyle');
+      }
+    }
+    return null;
+  }
+
+  /** @cold Pointer down in the gutter area at CSS x: true when the gutter under it handled it. */
+  _gutterDown(x: number, line: number, e: PointerEvent): boolean {
+    const s = this.surface;
+    if (s.gutterX < 0) return false;
+    const col = Math.floor((x * this.metrics.dpr - s.gutterX) / this.metrics.cellW);
+    const gs = this._gutters;
+    for (let i = 0; i < gs.length && i < 8; i++) {
+      if (col < this._gutterX[i]! || col >= this._gutterX[i + 1]!) continue;
+      const g = gs[i]!;
+      if (!g.pointerdown) return false;
+      try {
+        return g.pointerdown(this, line, e) === true;
+      } catch (err) {
+        logException(this.state, err, `gutter:${g.id}`);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /** @hot Gutter widths follow the line count; changed gutter text rebuilds the visible rows (§8.5). */
+  private _checkGutters(d: DirtySet): void {
+    const state = this.state;
+    const lines = state.doc.lineCount;
+    let rebuild = false;
+    if (lines !== this._gutterLines) {
+      if (this._gutterDeps && this._gutterLines >= 0) rebuild = true;
+      const relayout = this._gutterLines < 0;
+      this._gutterLines = lines;
+      if (this._layoutGutters() || relayout) {
+        this._applySize();
+        d.flags |= DIRTY_ALL | DIRTY_SCROLLBARS;
+      }
+    }
+    const prev = this._gutterState;
+    if (prev !== state) {
+      this._gutterState = state;
+      const gs = this._gutters;
+      for (let i = 0; i < gs.length && !rebuild && prev !== null; i++) {
+        const g = gs[i]!;
+        if (g.changed === undefined) continue;
+        try {
+          rebuild = g.changed(state, prev);
+        } catch (e) {
+          logException(state, e, `gutter:${g.id}`);
+        }
+      }
+    }
+    if (rebuild) this.surface.rows.invalidateAll();
+  }
+
+  /** @cold Gutter columns and colors; true when the total width changed. */
+  private _layoutGutters(): boolean {
+    const gs = this._gutters;
+    const count = Math.min(gs.length, 8);
+    let x = 0;
+    let deps = false;
+    for (let i = 0; i < count; i++) {
+      const g = gs[i]!;
+      let w = 0;
+      try {
+        w = typeof g.width === 'function' ? g.width(this) : g.width;
+      } catch (e) {
+        logException(this.state, e, `gutter:${g.id}`);
+      }
+      w = Math.max(0, Math.min(MAX_GUTTER, w | 0));
+      this._gutterX[i] = x;
+      this._gutterW[i] = w;
+      this._gutterColor[i] = g.color ? parseColor(g.color) : this._theme.gutter;
+      x += w;
+      if (g.lineDependent !== false) deps = true;
+    }
+    this._gutterX[count] = x;
+    this._gutterDeps = deps;
+    const cols = x > 0 ? x + 1 : 0;
+    const changed = cols !== this._gutterCols;
+    this._gutterCols = cols;
+    return changed;
+  }
+
+  /** @hot Gutter glyphs of a line into the gutter scratch; returns their count. */
+  private _gutterRow(line: number): number {
+    const gs = this._gutters;
+    const out = this._gutterText;
+    const atlas = this.surface.atlas;
+    let n = 0;
+    for (let i = 0; i < gs.length && i < 8; i++) {
+      const w = this._gutterW[i]!;
+      if (w === 0) continue;
+      const g = gs[i]!;
+      let len = 0;
+      try {
+        len = g.lineText(this, line, out) | 0;
+      } catch (e) {
+        logException(this.state, e, `gutter:${g.id}`);
+      }
+      if (len > w) len = w;
+      const x = this._gutterX[i]! + (g.align === 'left' ? 0 : w - len);
+      const color = this._gutterColor[i]!;
+      for (let j = 0; j < len; j++) {
+        const cp = out[j]!;
+        if (cp === 32) continue;
+        this._gCol[n] = x + j;
+        this._gGlyph[n] = atlas.glyphCp(cp, 1);
+        this._gFg[n] = color;
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** @hot Decoration sets of this frame, lowest precedence first; rebuilds rows and rects when they change. */
+  private _collectDecorations(d: DirtySet): void {
+    const fs = this.state.facet(decorations);
+    const plugins = this._plugins;
+    const next = this._decoPrev;
+    let k = 0;
+    for (let i = plugins.length - 1; i >= 0; i--) {
+      const p = plugins[i]!;
+      const get = p.plugin.spec.decorations;
+      if (get === undefined || p.value === null) continue;
+      try {
+        next[k++] = get(p.value);
+      } catch (e) {
+        logException(this.state, e, 'ViewPlugin.decorations');
+      }
+    }
+    for (let i = fs.length - 1; i >= 0; i--) {
+      const f = fs[i]!;
+      try {
+        next[k++] = typeof f === 'function' ? f(this) : f;
+      } catch (e) {
+        logException(this.state, e, 'decorations');
+      }
+    }
+    let k2 = 0;
+    for (let i = 0; i < k; i++) if (next[i]!.size > 0) next[k2++] = next[i]!;
+    const cur = this._decoSets;
+    let same = k2 === this._decoCount;
+    for (let i = 0; same && i < k2; i++) if (cur[i] !== next[i]) same = false;
+    if (same) return;
+    this._decoPrev = cur;
+    this._decoSets = next;
+    for (let i = k2; i < next.length; i++) next[i] = Decoration.none;
+    this._decoCount = k2;
+    this.surface.rows.invalidateAll();
+    d.flags |= DIRTY_SELECTION;
+  }
+
+  /** @hot Decoration text colors over a row's fresh instances, lowest precedence first. */
+  private _decorateRow(from: number, to: number, c0: number, count: number, start: number): void {
+    const off = this._cells.off;
+    const fgOut = this.surface.streams.fg;
+    const cur = this._deco;
+    const fgs = styles.fg;
+    for (let k = 0; k < this._decoCount; k++) {
+      cur.reset(this._decoSets[k]!, from);
+      let i = 0;
+      while (cur.next()) {
+        if (cur.from > to) break;
+        const color = fgs[cur.valueId]!;
+        if (color === 0) continue;
+        const a = cur.from - from;
+        const b = cur.to - from;
+        while (i < count && off[c0 + i]! < a) i++;
+        for (let j = i; j < count && off[c0 + j]! < b; j++) fgOut[start + j] = color;
+      }
+    }
+  }
+
+  /** @hot Decoration rectangles for the visible lines: backgrounds under the text, or lines over it. */
+  private _decoRects(n: number, over: boolean): number {
+    const state = this.state;
+    const doc = state.doc;
+    const tab = state.tabSize;
+    const s = this.surface;
+    const m = this.metrics;
+    const first = s.topLine | 0;
+    const last = Math.min(doc.lineCount - 1, first + Math.ceil(s.textH / m.lineH) + 1) | 0;
+    const from = doc.lineStart(first);
+    const to = doc.lineEnd(last);
+    const t = styles;
+    const cur = this._deco;
+    const thin = Math.max(1, Math.round(m.dpr)) | 0;
+    const viewEnd = (s.leftCol + Math.ceil(s.textW / m.cellW) + 2) | 0;
+    const lineFlags = STYLE_UNDERLINE | STYLE_SQUIGGLE | STYLE_STRIKE;
+    for (let k = 0; k < this._decoCount; k++) {
+      cur.reset(this._decoSets[k]!, from);
+      while (cur.next()) {
+        if (cur.from > to) break;
+        const id = cur.valueId;
+        const fl = t.flags[id]!;
+        if (over ? (fl & lineFlags) === 0 : t.bg[id] === 0) continue;
+        const a = cur.from > from ? cur.from : from;
+        const b = cur.to < to ? cur.to : to;
+        const la = doc.lineNumberAt(a) | 0;
+        const lb = doc.lineNumberAt(b) | 0;
+        for (let line = la; line <= lb; line++) {
+          if (!over && (fl & STYLE_LINE) !== 0) {
+            n = this._raw(n, this._cellRect(n, line, s.leftCol - 2, viewEnd, 0, 0, PAL_RAW), t.bg[id]!);
+            continue;
+          }
+          const start = doc.lineStart(line);
+          const end = doc.lineEnd(line);
+          const c0 = a > start ? cellColumnAt(doc, start, a, tab) : 0;
+          const c1 = b < end ? cellColumnAt(doc, start, b, tab) : lineColumns(doc, start, end, tab);
+          if (c1 <= c0) continue;
+          if (!over) {
+            n = this._raw(n, this._cellRect(n, line, c0, c1, 0, 0, PAL_RAW), t.bg[id]!);
+            continue;
+          }
+          const color = t.fg[id]! !== 0 ? t.fg[id]! : this._theme.foreground;
+          if ((fl & STYLE_UNDERLINE) !== 0) n = this._raw(n, this._cellRect(n, line, c0, c1, 0, thin, PAL_RAW), color);
+          if ((fl & STYLE_STRIKE) !== 0) {
+            const k2 = this._raw(n, this._cellRect(n, line, c0, c1, 0, thin, PAL_RAW), color);
+            if (k2 > n) s.rects[n * RECT_FLOATS + 1] = s.rects[n * RECT_FLOATS + 1]! - ((m.lineH / 2) | 0);
+            n = k2;
+          }
+          if ((fl & STYLE_SQUIGGLE) !== 0) n = this._squiggle(n, line, c0, c1, color, thin);
+        }
+      }
+    }
+    return n;
+  }
+
+  /** @hot A wavy underline: two offset half-cell dashes per cell. */
+  private _squiggle(n: number, line: number, c0: number, c1: number, color: number, thin: number): number {
+    const s = this.surface;
+    for (let c = c0; c < c1; c++) {
+      const k = this._cellRect(n, line, c, c + 1, 0, thin * 2, PAL_RAW);
+      if (k === n) continue;
+      const o = n * RECT_FLOATS;
+      const r = s.rects;
+      const half = Math.max(1, r[o + 2]! / 2) | 0;
+      const x = (r[o]! + half) | 0;
+      const y = (r[o + 1]! + thin) | 0;
+      r[o + 2] = half;
+      r[o + 3] = thin;
+      s.rectBits[o + 4] = color;
+      n = this._raw(k, this._rectAt(k, x, y, half, thin, PAL_RAW), color);
+    }
+    return n;
+  }
+
+  /** @hot Render layer rectangles (§8.2) for the visible lines. */
+  private _layerRects(n: number, under: boolean): number {
+    const layers = this._layers;
+    const first = this.surface.topLine | 0;
+    const last = Math.min(this.state.doc.lineCount - 1, first + this.visibleLineCount) | 0;
+    this._sinkN = n;
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i]!;
+      if ((l.under === true) !== under) continue;
+      try {
+        l.build(this, this._sink, first, last);
+      } catch (e) {
+        logException(this.state, e, 'renderLayer');
+      }
+    }
+    return this._sinkN;
+  }
+
+  /** @hot Sets the color of the rectangle `_cellRect` or `_rectAt` added at `prev`, if it added one. */
+  private _raw(prev: number, next: number, color: number): number {
+    if (next > prev) this.surface.rectBits[prev * RECT_FLOATS + 4] = color;
+    return next;
   }
 
   /** @hot Stage 3: moves the row window and lays out dirty rows into the frame's cell scratch. */
@@ -1486,10 +2083,13 @@ export class EditorView implements FrameClient, IdleTask {
     const cells = this._cells;
     const fg = this._theme.foreground;
     const inv = this._theme.invisible;
+    const gutters = this._gutterCols > 0;
     for (let k = 0; k < n; k++) {
       const slot = this._dirtySlots[k]!;
       const c0 = this._dirtyStart[k]!;
-      const count = this._dirtyStart[k + 1]! - c0;
+      const textCount = this._dirtyStart[k + 1]! - c0;
+      const gn = gutters ? this._gutterRow(rows.line[slot]!) : 0;
+      const count = textCount + gn;
       let start = rows.instStart[slot]!;
       const old = rows.instCount[slot]!;
       if (start >= 0 && (rows.instCap[slot]! < count || count === 0)) {
@@ -1508,13 +2108,20 @@ export class EditorView implements FrameClient, IdleTask {
       const prev = rows.instCount[slot]!;
       const base = rows.colBase[slot]!;
       const slotBits = slot << 16;
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < textCount; i++) {
         const ci = c0 + i;
         const info = cells.info[ci]!;
         const at = start + i;
         st.cell[at] = (slotBits | (cells.col[ci]! - base)) >>> 0;
         st.glyph[at] = (info & INFO_MULTI) !== 0 ? atlas.glyphUnits(cells.units, cells.ustart[ci]!, cells.ulen[ci]!, info) : atlas.glyphCp(cells.cp[ci]!, info);
         st.fg[at] = (info & INFO_INVISIBLE) !== 0 ? inv : fg;
+      }
+      if (this._decoCount > 0 && textCount > 0) this._decorateRow(rows.from[slot]!, this._rowTo[slot]!, c0, textCount, start);
+      for (let i = 0; i < gn; i++) {
+        const at = start + textCount + i;
+        st.cell[at] = (slotBits | GUTTER_BIT | this._gCol[i]!) >>> 0;
+        st.glyph[at] = this._gGlyph[i]!;
+        st.fg[at] = this._gFg[i]!;
       }
       if (count > 0) {
         if (prev > count) st.glyph.fill(0, start + count, start + prev);
@@ -1539,8 +2146,13 @@ export class EditorView implements FrameClient, IdleTask {
     const sel = this.state.selection;
     if (this._selFor !== sel || this._selDoc !== this.state.doc) this._cacheSelection();
     const focused = this._focused;
-    let n = this._selectionRects(0, focused ? PAL_SELECTION : PAL_SELECTION_INACTIVE);
+    let n = 0;
+    if (this._layers.length > 0) n = this._layerRects(n, true);
+    if (this._decoCount > 0) n = this._decoRects(n, false);
+    n = this._selectionRects(n, focused ? PAL_SELECTION : PAL_SELECTION_INACTIVE);
     s.underRects = n;
+    if (this._decoCount > 0) n = this._decoRects(n, true);
+    if (this._layers.length > 0) n = this._layerRects(n, false);
     if (focused && this._caretOn) n = this._caretRects(n);
     if (this._mouse.dropPos >= 0) n = this._dropCaret(n);
     if (this._mouse.handlesFor !== null) n = this._handleRects(n);

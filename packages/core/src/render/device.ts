@@ -41,6 +41,7 @@ interface GlyphProgram {
   uFrac: WebGLUniformLocation | null;
   uOrigin: WebGLUniformLocation | null;
   uCell: WebGLUniformLocation | null;
+  uGutter: WebGLUniformLocation | null;
   uPad: WebGLUniformLocation | null;
   uGamma: WebGLUniformLocation | null;
 }
@@ -141,6 +142,7 @@ export class GpuDevice implements FrameBudgetGroup {
       uFrac: gl.getUniformLocation(g, 'uFrac'),
       uOrigin: gl.getUniformLocation(g, 'uOrigin'),
       uCell: gl.getUniformLocation(g, 'uCell'),
+      uGutter: gl.getUniformLocation(g, 'uGutter'),
       uPad: gl.getUniformLocation(g, 'uPad'),
       uGamma: gl.getUniformLocation(g, 'uGamma'),
     };
@@ -334,9 +336,17 @@ export class GpuDevice implements FrameBudgetGroup {
       gl.uniform2f(p.uCell, atlas.font.cellW, atlas.font.lineH);
       gl.uniform1f(p.uPad, atlas.pad);
       gl.uniform1fv(p.uGamma, u, 2, 1);
+      gl.uniform1i(p.uGutter, 0);
       gl.scissor(surface.textX, textScissorY, surface.textW, surface.textH);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.streams.top);
       counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
+      if (surface.gutterX >= 0) {
+        gl.uniform1i(p.uGutter, 1);
+        gl.uniform2f(p.uOrigin, surface.gutterX, surface.textY);
+        gl.scissor(0, textScissorY, surface.textX, surface.textH);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, surface.streams.top);
+        counters[C_DRAW_CALLS] = counters[C_DRAW_CALLS]! + 1;
+      }
     }
     if (g !== null && g.runScene(STAGE_SCENE_TEXT, y0) > 0) this._state(y0, w, h);
     if (surface.textRects > 0) {

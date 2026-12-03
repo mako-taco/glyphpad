@@ -17,6 +17,8 @@ export interface Theme {
   caret: string;
   /** Underline of IME composition text. */
   composition: string;
+  /** Gutter text (line numbers) without a color of its own. */
+  gutter: string;
 }
 
 export const lightTheme: Theme = {
@@ -29,6 +31,7 @@ export const lightTheme: Theme = {
   selectionInactive: '#e5ebf1',
   caret: '#000000',
   composition: '#1f2328',
+  gutter: '#8c959f',
 };
 
 export const darkTheme: Theme = {
@@ -41,6 +44,7 @@ export const darkTheme: Theme = {
   selectionInactive: '#3a3d41',
   caret: '#aeafad',
   composition: '#d4d4d4',
+  gutter: '#858585',
 };
 
 export interface ResolvedTheme {
@@ -53,6 +57,7 @@ export interface ResolvedTheme {
   selectionInactive: number;
   caret: number;
   composition: number;
+  gutter: number;
   /** Coverage exponent: slightly heavier dark-on-light text (the M0 spike measured 95–97% ink). */
   gamma: number;
 }
@@ -71,6 +76,7 @@ export function resolveTheme(t: Theme): ResolvedTheme {
     selectionInactive: parseColor(t.selectionInactive),
     caret: parseColor(t.caret),
     composition: parseColor(t.composition),
+    gutter: parseColor(t.gutter),
     gamma: lum > 128 ? 0.85 : 1,
   };
 }

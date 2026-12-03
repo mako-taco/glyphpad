@@ -5,6 +5,7 @@ import { EditorState } from '../state/transaction.js';
 import type { TextBuffer } from '../text/piece-tree.js';
 import { detectPlatform } from './context-keys.js';
 import type { EditorView } from './editor-view.js';
+import { logException, type MouseSelectionStyle, type ViewUpdate } from './plugin.js';
 
 // Mouse, touch and pen gestures (plan §9.2, §9.3). Presses, clicks and releases dispatch at once;
 // pointer movement during a drag is only recorded and sampled once per frame (stage 0, §3.1) into
@@ -37,6 +38,8 @@ const DRAG = 4;
 const TOUCH_PENDING = 5;
 const TOUCH_PAN = 6;
 const HANDLE = 7;
+/** A `mouseSelectionStyle` gesture (§8.7). */
+const CUSTOM = 8;
 
 const UNIT_CHAR = 1;
 const UNIT_WORD = 2;
@@ -149,6 +152,10 @@ export class MouseController {
   private _inertia = false;
   private _lastFrame = -1;
   private readonly _range = new Int32Array(2);
+  private _style: MouseSelectionStyle | null = null;
+  private _event: PointerEvent | null = null;
+  private _extend = false;
+  private _multiple = false;
 
   constructor(view: EditorView, options: MouseOptions = {}) {
     this._view = view;
@@ -219,6 +226,7 @@ export class MouseController {
       return this._apply();
     }
     if (this._inGutter()) {
+      if (e.button === 0 && view._gutterDown(this._x, this._line(), e)) return this._release(e);
       this._unit = UNIT_LINE;
       if (e.shiftKey) this._origin(sel.anchor(sel.main), sel.anchor(sel.main));
       else this._unitOrigin(pos);
@@ -226,6 +234,15 @@ export class MouseController {
       return this._apply();
     }
     const add = this._addMod === 'alt' ? e.altKey : this._mac ? e.metaKey : e.ctrlKey;
+    const style = e.button === 0 ? view._selectionStyle(e) : null;
+    if (style !== null) {
+      this._style = style;
+      this._event = e;
+      this._extend = e.shiftKey;
+      this._multiple = add;
+      this._mode = CUSTOM;
+      return this._custom();
+    }
     if (add) {
       if (count === 1 && sel.count > 1) {
         for (let i = 0; i < sel.count; i++) {
@@ -256,6 +273,7 @@ export class MouseController {
       if (Math.hypot(this._x - this._downX, this._y - this._downY) < DRAG_SLOP) return;
       this._mode = DRAG;
     }
+    if (mode === CUSTOM) this._event = e;
     this._copy = this._mac ? e.altKey : e.ctrlKey;
     this._moved = true;
     this._view.requestFrame();
@@ -282,7 +300,42 @@ export class MouseController {
       if (this._x !== this._downX || this._y !== this._downY) this._middleDragEnd = e.timeStamp;
       else this._view.dispatch({ selection: { anchor: this._pos() }, userEvent: 'select.pointer' });
     }
+    if (mode === CUSTOM) {
+      this._event = e;
+      if (this._moved) this._custom();
+      this._style = null;
+      this._event = null;
+      return;
+    }
     if (this._moved && (mode === SELECT || mode === BOX)) this._apply(mode);
+  }
+
+  /** @cold Dispatches the custom style's selection for the latest pointer event. */
+  private _custom(): void {
+    const view = this._view;
+    const style = this._style;
+    if (style === null || this._event === null) return;
+    let next: SelectionSet;
+    try {
+      next = style.get(this._event, this._extend, this._multiple);
+    } catch (e) {
+      logException(view.state, e, 'mouseSelectionStyle');
+      this._mode = NONE;
+      this._style = null;
+      return;
+    }
+    if (!next.eq(view.state.selection)) view.dispatch({ selection: next, userEvent: 'select.pointer' });
+  }
+
+  /** @cold Frame stage 2: a custom gesture's style sees view updates and may ask for a recompute. */
+  customUpdate(u: ViewUpdate): void {
+    const style = this._style;
+    if (this._mode !== CUSTOM || style === null || style.update === undefined) return;
+    try {
+      if (style.update(u) === true) this._moved = true;
+    } catch (e) {
+      logException(u.state, e, 'mouseSelectionStyle');
+    }
   }
 
   private _cancel(e: PointerEvent): void {
@@ -302,6 +355,7 @@ export class MouseController {
     const c = this._view.canvas;
     if (c.hasPointerCapture?.(e.pointerId)) c.releasePointerCapture(e.pointerId);
     this._mode = NONE;
+    this._style = null;
     this._pointer = -1;
     if (this._longPress !== 0) clearTimeout(this._longPress);
     this._longPress = 0;
@@ -350,7 +404,7 @@ export class MouseController {
     this._lastFrame = time;
     if (this._inertia) return this._stepInertia(dt);
     const mode = this._mode;
-    if (mode !== SELECT && mode !== BOX && mode !== DRAG && mode !== HANDLE) {
+    if (mode !== SELECT && mode !== BOX && mode !== DRAG && mode !== HANDLE && mode !== CUSTOM) {
       this._lastFrame = -1;
       return;
     }
@@ -364,6 +418,7 @@ export class MouseController {
         this._view._markSelection();
       }
     } else if (mode === HANDLE) this._dragHandle();
+    else if (mode === CUSTOM) this._custom();
     else this._apply();
   }
 
