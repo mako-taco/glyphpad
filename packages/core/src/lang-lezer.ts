@@ -9,11 +9,17 @@
 //   Until the tree covers the window, the old tokens are mapped through the edits, so colors don't
 //   flash while a reparse is in flight.
 
-import { type Input, NodeProp, type Parser, type PartialParse, type SyntaxNode, type Tree as LezerTree, Tree, type TreeCursor, TreeFragment } from '@lezer/common';
-import { getStyleTags, type Tag, tags as t } from '@lezer/highlight';
+import { NodeProp, type Parser, type SyntaxNode, type Tree as LezerTree, Tree } from '@lezer/common';
+import { bracketPartner, DocInput, IDLE_PARSE_AHEAD, isBracket, ParseContext, SKIP_GAP, TYPING_PAUSE_MS } from './lezer/parse.js';
+import type { LezerFromWorker, LezerToWorker } from './lezer/protocol.js';
+import { TreeHighlighter } from './lezer/tree-highlight.js';
+
+export { IDLE_PARSE_AHEAD, ParseContext, SKIP_GAP, TYPING_PAUSE_MS } from './lezer/parse.js';
+export { tagScopes } from './lezer/tree-highlight.js';
+export type { LezerFromWorker, LezerToWorker } from './lezer/protocol.js';
 import {
-  type ChangeSet,
   bracketMatcher,
+  type ChangeSet,
   type CommandInfo,
   commands,
   commentTokens,
@@ -27,145 +33,27 @@ import {
   type Extension,
   Facet,
   frameClock,
+  logException,
   IDLE_SLICE_MS,
   type IdleTask,
   StateField,
-  type TextBuffer,
   ViewPlugin,
   type ViewUpdate,
 } from './index.js';
-import { scopes, TokenWindow } from './highlight.js';
+import { scope, scopes, TokenWindow } from './highlight.js';
+
+ParseContext.clock = frameClock;
 
 /** Longest synchronous parse in a transaction, in ms. The rest happens on the idle clock. */
 export const SYNC_MS = 3;
 /** Characters past the viewport end that a transaction's parse covers, so typing near the bottom stays colored. */
 const PARSE_AHEAD = 2048;
-/**
- * How far past the viewport the idle clock parses. Beyond it a huge document isn't reparsed after
- * an edit (each reparse rebuilds the top-level node lists, which costs time and garbage in
- * proportion to the parsed length); `ensureSyntaxTree` parses further on demand.
- */
-export const IDLE_PARSE_AHEAD = 262_144;
-/**
- * While edits keep coming, the idle clock parses only as far as the highlighted window; the parse
- * ahead of it waits until no edit has arrived for this many ms. Otherwise every keystroke reparses
- * IDLE_PARSE_AHEAD characters that the next keystroke throws away.
- */
-export const TYPING_PAUSE_MS = 300;
-/**
- * When the viewport starts this far past the parsed part, the view parses the visible lines on
- * their own (as top-level code) to color them now, until the main parse catches up.
- */
-export const SKIP_GAP = 65_536;
+
+
 /** Lines around the visible ones that such a viewport parse covers. */
 const SKIP_MARGIN = 20;
 /** What a new state parses before any view has reported its viewport. */
 const INITIAL_PARSE = 16384;
-
-/** A Lezer `Input` over the piece tree: chunks of at most CHUNK characters, sliced on demand. */
-class DocInput implements Input {
-  readonly lineChunks = false;
-  constructor(private readonly _doc: TextBuffer) {}
-  get length(): number {
-    return this._doc.length;
-  }
-  chunk(from: number): string {
-    return this._doc.sliceString(from, Math.min(this._doc.length, from + 4096));
-  }
-  read(from: number, to: number): string {
-    return this._doc.sliceString(from, to);
-  }
-}
-
-/** @cold A change set as the changed ranges TreeFragment.applyChanges takes. */
-function changedRanges(changes: ChangeSet): { fromA: number; toA: number; fromB: number; toB: number }[] {
-  const ranges: { fromA: number; toA: number; fromB: number; toB: number }[] = [];
-  changes.iterChanges((fromA, toA, fromB, toB) => {
-    ranges.push({ fromA, toA, fromB, toB });
-  });
-  return ranges;
-}
-
-/**
- * The parse of one document version: the tree so far, the fragments the next parse reuses, and the
- * parse in flight. The idle clock advances it in place; that only makes the tree of the same
- * document more complete, so states that share it stay consistent.
- */
-export class ParseContext {
-  /** The tree is valid for `[0, treeLen)`. */
-  treeLen = 0;
-  /** Where the transaction parse stops: the end of the last known viewport plus PARSE_AHEAD. */
-  viewportTo: number;
-  private _parse: PartialParse | null = null;
-
-  /** @internal */
-  constructor(
-    readonly parser: Parser,
-    readonly doc: TextBuffer,
-    private _fragments: readonly TreeFragment[],
-    public tree: LezerTree,
-    viewportTo: number,
-  ) {
-    this.viewportTo = viewportTo;
-  }
-
-  /** The tree covers the whole document. */
-  get done(): boolean {
-    return this.treeLen >= this.doc.length && this._parse === null;
-  }
-
-  /**
-   * @cold Parses until the tree covers `upto` or the clock passes `until` (ms). True when covered.
-   */
-  work(until: number, upto: number): boolean {
-    const len = this.doc.length;
-    if (upto > len) upto = len;
-    if (this.treeLen >= upto) return true;
-    for (;;) {
-      if (this._parse === null) this._parse = this.parser.startParse(new DocInput(this.doc), this._fragments);
-      const p = this._parse;
-      if (upto < len && (p.stoppedAt === null || p.stoppedAt > upto)) p.stopAt(upto);
-      for (;;) {
-        const tree = p.advance();
-        if (tree !== null) {
-          const partial = p.stoppedAt !== null && p.stoppedAt < len;
-          this._fragments = TreeFragment.addTree(tree, this._fragments, partial);
-          this.treeLen = partial ? p.stoppedAt! : len;
-          this.tree = tree;
-          this._parse = null;
-          if (this.treeLen < upto) break;
-          return true;
-        }
-        if (frameClock() >= until) {
-          this._takeTree();
-          return this.treeLen >= upto;
-        }
-      }
-    }
-  }
-
-  /**
-   * @cold Out of time: stops the parse where it got to and keeps that tree, so the work survives
-   * the next edit (a parse in flight can't continue across a change, but its fragments can).
-   */
-  private _takeTree(): void {
-    const p = this._parse;
-    if (p === null || p.parsedPos <= this.treeLen) return;
-    if (p.stoppedAt === null || p.stoppedAt > p.parsedPos) p.stopAt(p.parsedPos);
-    let tree: LezerTree | null = null;
-    while (tree === null) tree = p.advance();
-    this._fragments = TreeFragment.addTree(tree, this._fragments, true);
-    this.treeLen = p.stoppedAt!;
-    this.tree = tree;
-    this._parse = null;
-  }
-
-  /** @cold The context for the document after `changes`: fragments mapped, nothing parsed yet. */
-  changes(changes: ChangeSet, doc: TextBuffer): ParseContext {
-    const fragments = TreeFragment.applyChanges(this._fragments, changedRanges(changes));
-    return new ParseContext(this.parser, doc, fragments, Tree.empty, changes.mapPos(Math.min(this.viewportTo, changes.length), 1));
-  }
-}
 
 /** A Lezer language: a parser, plus a name for the `languageId` context key. */
 export interface LezerConfig {
@@ -176,6 +64,20 @@ export interface LezerConfig {
   readonly lineComment?: string;
   /** Indent new lines from the syntax tree (`lezerIndentation`). Default true. */
   readonly indent?: boolean;
+  /**
+   * Parses in a worker that runs `serveLezer` from glyphpad/lang-lezer-worker with the same parser.
+   * Highlighting and bracket matching then come from the worker, and the state's own tree is parsed
+   * only on demand (`ensureSyntaxTree`, for indentation and expand-selection).
+   */
+  readonly worker?: () => LezerWorkerLike;
+}
+
+/** What the plugin needs of a Worker (tests pass a fake). */
+export interface LezerWorkerLike {
+  postMessage(msg: LezerToWorker, transfer?: Transferable[]): void;
+  addEventListener(type: 'message', listener: (e: { data: LezerFromWorker }) => void): void;
+  removeEventListener(type: 'message', listener: (e: { data: LezerFromWorker }) => void): void;
+  terminate(): void;
 }
 
 /** A configured language: its parse field and its highlighting plugin. */
@@ -183,20 +85,28 @@ export class LezerLanguage {
   readonly name: string;
   readonly field: StateField<ParseContext>;
   readonly extension: Extension;
+  /** Parsed in a worker (`LezerConfig.worker`): the field's tree is parsed only on demand. */
+  readonly inWorker: boolean;
 
   /** @internal */
   constructor(readonly parser: Parser, config: LezerConfig) {
     this.name = config.name ?? ((parser as { topNode?: { name: string } }).topNode?.name ?? 'text').toLowerCase();
+    const worker = config.worker;
+    this.inWorker = worker !== undefined;
     this.field = StateField.define<ParseContext>({
       name: `lezer:${this.name}`,
       create: (state) => {
         const cx = new ParseContext(parser, state.doc, [], Tree.empty, INITIAL_PARSE);
-        cx.work(frameClock() + SYNC_MS, cx.viewportTo);
+        if (worker === undefined) cx.work(frameClock() + SYNC_MS, cx.viewportTo);
         return cx;
       },
       update: (cx, tr) => {
         if (!tr.docChanged) return cx;
         const next = cx.changes(tr.changes, tr.state.doc);
+        if (worker !== undefined) {
+          mapBrackets(cx, next, tr.changes);
+          return next;
+        }
         // A viewport far past the parsed part is colored by the view's own viewport parse; here only
         // the part parsed before is reparsed (cheap: it reuses the fragments).
         const reach = tr.changes.mapPos(cx.treeLen, -1);
@@ -211,7 +121,9 @@ export class LezerLanguage {
       config.indent === false ? [] : indentService.of(lezerIndentation),
       bracketMatcher.of(lezerBracketMatch),
       syntaxCommands,
-      ViewPlugin.define((view) => new LezerHighlight(view, this), { decorations: (p) => p.window.set }),
+      worker !== undefined
+        ? ViewPlugin.define((view) => new LezerWorkerHighlight(view, this, worker), { decorations: (p) => p.window.set })
+        : ViewPlugin.define((view) => new LezerHighlight(view, this), { decorations: (p) => p.window.set }),
     ];
   }
 }
@@ -249,205 +161,6 @@ export function syntaxNodeAt(state: EditorState, pos: number, side: -1 | 0 | 1 =
   return tree.length === 0 ? null : tree.resolveInner(pos, side);
 }
 
-// --- Highlighting -------------------------------------------------------------------------------
-
-/**
- * Lezer highlight tags to glyphpad scope names: dotted, broad to specific, close to TextMate's
- * conventions so one syntax theme serves both adapters.
- */
-export const tagScopes: readonly (readonly [Tag, string])[] = [
-  [t.comment, 'comment'],
-  [t.lineComment, 'comment.line'],
-  [t.blockComment, 'comment.block'],
-  [t.docComment, 'comment.doc'],
-  [t.name, 'variable'],
-  [t.variableName, 'variable'],
-  [t.definition(t.variableName), 'variable.definition'],
-  [t.local(t.variableName), 'variable.local'],
-  [t.special(t.variableName), 'variable.special'],
-  [t.standard(t.variableName), 'variable.standard'],
-  [t.constant(t.variableName), 'constant'],
-  [t.function(t.variableName), 'function'],
-  [t.function(t.definition(t.variableName)), 'function.definition'],
-  [t.typeName, 'type'],
-  [t.definition(t.typeName), 'type.definition'],
-  [t.standard(t.typeName), 'type.standard'],
-  [t.className, 'type.class'],
-  [t.definition(t.className), 'type.class.definition'],
-  [t.namespace, 'namespace'],
-  [t.propertyName, 'property'],
-  [t.definition(t.propertyName), 'property.definition'],
-  [t.function(t.propertyName), 'function.method'],
-  [t.function(t.definition(t.propertyName)), 'function.method.definition'],
-  [t.special(t.propertyName), 'property.special'],
-  [t.tagName, 'tag'],
-  [t.attributeName, 'attribute'],
-  [t.attributeValue, 'string.attribute'],
-  [t.labelName, 'label'],
-  [t.macroName, 'macro'],
-  [t.literal, 'literal'],
-  [t.string, 'string'],
-  [t.docString, 'string.doc'],
-  [t.character, 'string.char'],
-  [t.special(t.string), 'string.special'],
-  [t.regexp, 'string.regexp'],
-  [t.escape, 'string.escape'],
-  [t.url, 'string.url'],
-  [t.number, 'number'],
-  [t.integer, 'number.integer'],
-  [t.float, 'number.float'],
-  [t.unit, 'number.unit'],
-  [t.bool, 'constant.bool'],
-  [t.null, 'constant.null'],
-  [t.atom, 'constant.atom'],
-  [t.color, 'constant.color'],
-  [t.keyword, 'keyword'],
-  [t.self, 'keyword.self'],
-  [t.modifier, 'keyword.modifier'],
-  [t.operatorKeyword, 'keyword.operator.word'],
-  [t.controlKeyword, 'keyword.control'],
-  [t.definitionKeyword, 'keyword.definition'],
-  [t.moduleKeyword, 'keyword.module'],
-  [t.operator, 'operator'],
-  [t.derefOperator, 'operator.deref'],
-  [t.arithmeticOperator, 'operator.arithmetic'],
-  [t.logicOperator, 'operator.logic'],
-  [t.bitwiseOperator, 'operator.bitwise'],
-  [t.compareOperator, 'operator.compare'],
-  [t.updateOperator, 'operator.update'],
-  [t.definitionOperator, 'operator.definition'],
-  [t.typeOperator, 'operator.type'],
-  [t.controlOperator, 'operator.control'],
-  [t.punctuation, 'punctuation'],
-  [t.separator, 'punctuation.separator'],
-  [t.bracket, 'punctuation.bracket'],
-  [t.angleBracket, 'punctuation.bracket.angle'],
-  [t.squareBracket, 'punctuation.bracket.square'],
-  [t.paren, 'punctuation.bracket.paren'],
-  [t.brace, 'punctuation.bracket.brace'],
-  [t.content, 'content'],
-  [t.heading, 'markup.heading'],
-  [t.heading1, 'markup.heading.1'],
-  [t.heading2, 'markup.heading.2'],
-  [t.heading3, 'markup.heading.3'],
-  [t.contentSeparator, 'markup.separator'],
-  [t.list, 'markup.list'],
-  [t.quote, 'markup.quote'],
-  [t.emphasis, 'markup.italic'],
-  [t.strong, 'markup.bold'],
-  [t.link, 'markup.link'],
-  [t.monospace, 'markup.code'],
-  [t.strikethrough, 'markup.strike'],
-  [t.inserted, 'markup.inserted'],
-  [t.deleted, 'markup.deleted'],
-  [t.changed, 'markup.changed'],
-  [t.invalid, 'invalid'],
-  [t.meta, 'meta'],
-  [t.documentMeta, 'meta.document'],
-  [t.annotation, 'meta.annotation'],
-  [t.processingInstruction, 'meta.instruction'],
-];
-
-const scopeByTag = new Map<Tag, string>(tagScopes);
-// A node's tag list is a static array of its style rule, so its scope string is computed once.
-const scopeByTags = new WeakMap<readonly Tag[], string | null>();
-
-/** @cold The scope of the most specific known version of a tag (`tag.set` lists it, then its parents). */
-function tagScope(tag: Tag): string | null {
-  for (const s of tag.set) {
-    const name = scopeByTag.get(s);
-    if (name !== undefined) return name;
-  }
-  return null;
-}
-
-/** @cold Tags to a scope name, cached per tag array; scopes of several tags are joined with spaces. */
-function tagsScope(tags: readonly Tag[]): string | null {
-  let s = scopeByTags.get(tags);
-  if (s !== undefined) return s;
-  s = null;
-  for (const tag of tags) {
-    const name = tagScope(tag);
-    if (name !== null) s = s === null ? name : `${s} ${name}`;
-  }
-  scopeByTags.set(tags, s);
-  return s;
-}
-
-// Inherited scope joined with a node's own scope, cached per pair (inheriting rules are rare: markup).
-const joined = new Map<string, Map<string, string>>();
-
-/** @cold */
-function join(a: string, b: string): string {
-  let m = joined.get(a);
-  if (m === undefined) joined.set(a, (m = new Map()));
-  let s = m.get(b);
-  if (s === undefined) m.set(b, (s = `${a} ${b}`));
-  return s;
-}
-
-const RULE_INHERIT = 1;
-
-/**
- * Highlights `[from, to)` of a tree into a token sink, like @lezer/highlight's `highlightTree`, but
- * entering each node at the first child that ends after `from` (Lezer skips whole balanced subtrees
- * there), so a window at the end of a huge flat document doesn't walk every top-level statement.
- * Overlay mounts (mixed languages over ranges) are highlighted as their host's children.
- */
-class TreeHighlighter {
-  private _from = 0;
-  private _to = 0;
-  private _spanFrom = 0;
-  private _spanScope = '';
-  private _offset = 0;
-
-  constructor(private readonly _put: (from: number, to: number, scope: string) => void) {}
-
-  /** @cold Tree positions plus `offset` are document positions (a ranged parse starts its tree at the range). */
-  run(tree: LezerTree, from: number, to: number, offset = 0): void {
-    this._offset = offset;
-    this._from = from;
-    this._to = to;
-    this._spanFrom = from;
-    this._spanScope = '';
-    this._walk(tree.cursor(), '');
-    this._span(to, '');
-  }
-
-  private _span(pos: number, scope: string): void {
-    if (scope === this._spanScope) return;
-    if (pos > this._spanFrom && this._spanScope !== '') this._put(this._spanFrom + this._offset, pos + this._offset, this._spanScope);
-    this._spanFrom = pos;
-    this._spanScope = scope;
-  }
-
-  private _walk(c: TreeCursor, inherited: string): void {
-    const from = this._from;
-    const to = this._to;
-    const start = c.from;
-    if (start >= to || c.to <= from) return;
-    let scope = inherited;
-    const rule = getStyleTags(c);
-    if (rule !== null) {
-      const own = tagsScope(rule.tags);
-      if (own !== null) {
-        scope = scope === '' ? own : join(scope, own);
-        if ((rule as unknown as { mode: number }).mode === RULE_INHERIT) inherited = scope;
-      }
-    }
-    this._span(start > from ? start : from, scope);
-    if (rule?.opaque) return;
-    if (c.tree?.prop(NodeProp.mounted) !== undefined) inherited = '';
-    if (!c.childAfter(from)) return;
-    do {
-      if (c.from >= to) break;
-      this._walk(c, inherited);
-      this._span(c.to < to ? c.to : to, scope);
-    } while (c.nextSibling());
-    c.parent();
-  }
-}
-
 /** The view side of a Lezer language: idle parsing and the token window. */
 class LezerHighlight implements IdleTask {
   readonly window: TokenWindow;
@@ -456,7 +169,7 @@ class LezerHighlight implements IdleTask {
   private _dead = false;
   /** The last build stopped where the tree ended, short of the window. */
   private _wasPartial = false;
-  private readonly _highlighter = new TreeHighlighter((from, to, scope) => this.window.add(from, to, scopes.intern(scope)));
+  private readonly _highlighter = new TreeHighlighter((from, to, name) => this.window.add(from, to, scopes.intern(name)));
   /** Host time of the last document change, and the timer that resumes the parse ahead after it. */
   private _lastEdit = -Infinity;
   private _pauseTimer = 0;
@@ -609,13 +322,6 @@ const expandStack = StateField.define<readonly SelectionSet[]>({
   },
 });
 
-/** @cold True for a node made of one bracket character. */
-function isBracket(node: SyntaxNode, open: boolean): boolean {
-  if (node.to - node.from !== 1) return false;
-  const n = node.name;
-  return open ? n === '{' || n === '(' || n === '[' : n === '}' || n === ')' || n === ']';
-}
-
 /**
  * @cold The smallest syntax range strictly larger than `[from, to)`: a node, or the inside of a
  * bracketed node (between its brackets) before the node itself.
@@ -740,19 +446,21 @@ export function lezerIndentation(state: EditorState, pos: number, empty: boolean
  * bracket (-2); where the tree has no bracket token, the textual scan decides (null).
  */
 export function lezerBracketMatch(state: EditorState, pos: number): number | null {
-  const tree = ensureSyntaxTree(state, pos + 1, 20);
+  const langs = state.facet(language);
+  const cx = langs.length > 0 && langs[0]!.inWorker ? state.field(langs[0]!.field, false) : undefined;
+  let tree: LezerTree | null;
+  if (cx !== undefined) {
+    // Worker mode: the pairs the worker sent for the window, else the tree only as far as it goes
+    // (cursor moves don't parse on the main thread).
+    const found = cx.brackets !== null ? workerBracket(state, cx, pos) : undefined;
+    if (found !== undefined) return found;
+    tree = cx.treeLen > pos ? cx.tree : null;
+  } else {
+    tree = ensureSyntaxTree(state, pos + 1, 20);
+  }
   if (tree === null || tree.length === 0) return null;
   const node = tree.resolveInner(pos, 1);
-  if (node.from === pos && node.to === pos + 1 && (isBracket(node, true) || isBracket(node, false))) {
-    const parent = node.parent;
-    if (parent === null) return -1;
-    if (isBracket(node, true)) {
-      const last = parent.lastChild;
-      return last !== null && last.from > pos && isBracket(last, false) ? last.from : -1;
-    }
-    const first = parent.firstChild;
-    return first !== null && first.from < pos && isBracket(first, true) ? first.from : -1;
-  }
+  if (node.from === pos && node.to === pos + 1 && (isBracket(node, true) || isBracket(node, false))) return bracketPartner(node);
   const inner = tree.resolveInner(pos, 1);
   return /String|Comment|Template|RegExp/.test(inner.name) ? -2 : null;
 }
@@ -771,3 +479,187 @@ export const syntaxCommandInfos: readonly CommandInfo[] = [
 
 /** Registered by every Lezer language: tree-based selection commands and their history. */
 const syntaxCommands: Extension = [expandStack, commands.of(syntaxCommandInfos)];
+
+// --- Worker mode (`LezerConfig.worker`) ----------------------------------------------------------
+
+const PAIRS = '(){}[]';
+
+/**
+ * @cold Worker-mode bracket lookup: the partner, -1 or -2 from the worker's pairs; undefined when
+ * they don't cover `pos`. Pairs mapped through edits since are checked against the text and
+ * answer only for brackets they still hold (else null: the textual scan decides).
+ */
+function workerBracket(state: EditorState, cx: ParseContext, pos: number): number | null | undefined {
+  const b = cx.brackets!;
+  if (pos < cx.bracketsFrom || pos >= cx.bracketsTo) return undefined;
+  let lo = 0;
+  let hi = (b.length >> 1) - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const p = b[mid * 2]!;
+    if (p < pos) lo = mid + 1;
+    else if (p > pos) hi = mid - 1;
+    else {
+      const partner = b[mid * 2 + 1]!;
+      if (cx.bracketsExact) return partner;
+      if (partner < 0) return null;
+      const doc = state.doc;
+      const k = PAIRS.indexOf(String.fromCharCode(doc.charCodeAt(pos)));
+      const j = PAIRS.indexOf(String.fromCharCode(doc.charCodeAt(partner)));
+      return k >= 0 && j === (k ^ 1) && (k & 1) === (pos < partner ? 0 : 1) ? partner : null;
+    }
+  }
+  // A bracket character the worker's tree has no bracket token for is in a string or comment.
+  return cx.bracketsExact ? -2 : null;
+}
+
+/** @cold Carries the worker's bracket pairs to the next document version, marked inexact. */
+function mapBrackets(prev: ParseContext, next: ParseContext, changes: ChangeSet): void {
+  const b = prev.brackets;
+  if (b === null) return;
+  const out = new Int32Array(b.length);
+  for (let i = 0; i < b.length; i += 2) {
+    out[i] = changes.mapPos(b[i]!, 1);
+    out[i + 1] = b[i + 1]! < 0 ? -1 : changes.mapPos(b[i + 1]!, 1);
+  }
+  next.brackets = out;
+  next.bracketsFrom = changes.mapPos(prev.bracketsFrom, 1);
+  next.bracketsTo = changes.mapPos(prev.bracketsTo, -1);
+  next.bracketsExact = false;
+}
+
+/**
+ * The view side of a Lezer language parsed in a worker: sends each transaction's changes and the
+ * window around the viewport, and draws the tokens that come back. Until they arrive the window is
+ * mapped through the edits, so colors don't flash.
+ */
+class LezerWorkerHighlight {
+  readonly window: TokenWindow;
+  private readonly _range = new Float64Array(2);
+  private readonly _worker: LezerWorkerLike;
+  /** Bumped per document-changing update; tokens of an older version are dropped. */
+  private _version = 0;
+  /** Worker scope ids to page scope ids. */
+  private _ids = new Int32Array(64);
+  private _wantFrom = -1;
+  private _wantTo = -1;
+  private _wantVersion = -1;
+  private _last: Extract<LezerFromWorker, { type: 'tokens' }> | null = null;
+  private readonly _ranges: number[] = [];
+  private readonly _inserted: string[] = [];
+  private _doc: EditorState['doc'] | null = null;
+
+  constructor(
+    private readonly _view: EditorView,
+    private readonly _lang: LezerLanguage,
+    create: () => LezerWorkerLike,
+  ) {
+    this.window = new TokenWindow(_view.state);
+    const w = (this._worker = create());
+    w.addEventListener('message', this._onMessage);
+    this._post({ type: 'init', text: _view.state.doc.toString() });
+    this._want(true);
+  }
+
+  update(u: ViewUpdate): void {
+    let changed = false;
+    for (let i = 0; i < u.transactions.length; i++) {
+      const tr = u.transactions[i]!;
+      if (!tr.docChanged) continue;
+      this.window.map(tr.changes);
+      this._sendEdit(tr.changes, tr.state.doc);
+      changed = true;
+    }
+    if (changed) this._version++;
+    if (this.window.themeChanged(u.state) && this._last !== null && this._last.version === this._version) this._build(this._last);
+    if (changed || u.viewportChanged) this._want(changed);
+  }
+
+  destroy(): void {
+    this._worker.removeEventListener('message', this._onMessage);
+    this._worker.terminate();
+  }
+
+  private _post(msg: LezerToWorker): void {
+    this._worker?.postMessage(msg);
+  }
+
+  private readonly _visit = (fromA: number, toA: number, fromB: number, toB: number): void => {
+    this._ranges.push(fromA, toA, fromB, toB);
+    this._inserted.push(this._doc!.sliceString(fromB, toB));
+  };
+
+  private _sendEdit(changes: ChangeSet, doc: EditorState['doc']): void {
+    this._ranges.length = 0;
+    this._inserted.length = 0;
+    this._doc = doc;
+    changes.iterChanges(this._visit);
+    this._doc = null;
+    this._post({ type: 'edit', version: this._version + 1, ranges: this._ranges.slice(), inserted: this._inserted.slice() });
+  }
+
+  /** Asks for the window around the viewport, unless the last request covers the visible lines at this version. */
+  private _want(force: boolean): void {
+    const view = this._view;
+    const doc = view.state.doc;
+    const vis = view.visibleLines;
+    const visFrom = doc.lineStart(Math.min(vis.from, doc.lineCount - 1));
+    const visTo = doc.lineEnd(Math.min(vis.to, doc.lineCount - 1));
+    if (!force && this._wantVersion === this._version && visFrom >= this._wantFrom && visTo <= this._wantTo) return;
+    TokenWindow.range(view, this._range);
+    this._wantFrom = this._range[0]!;
+    this._wantTo = this._range[1]!;
+    this._wantVersion = this._version;
+    this._post({ type: 'want', version: this._version, from: this._wantFrom, to: this._wantTo });
+  }
+
+  private readonly _onMessage = (e: { data: LezerFromWorker }): void => this._receive(e.data);
+
+  private _receive(msg: LezerFromWorker): void {
+    if (msg.type === 'error') {
+      logException(this._view.state, new Error(`lang-lezer worker: ${msg.message}`), 'lang-lezer');
+      return;
+    }
+    // Scope names arrive once, so they are interned even from tokens that are dropped.
+    const names = msg.scopeNames;
+    if (names.length > 0) {
+      const need = msg.scopeFirst + names.length;
+      if (need > this._ids.length) {
+        const next = new Int32Array(Math.max(need, this._ids.length * 2));
+        next.set(this._ids);
+        this._ids = next;
+      }
+      for (let i = 0; i < names.length; i++) this._ids[msg.scopeFirst + i] = scope(names[i]!);
+    }
+    if (msg.version !== this._version) return;
+    this._last = msg;
+    this._build(msg);
+    if (!msg.provisional) {
+      const cx = this._view.state.field(this._lang.field, false);
+      if (cx !== undefined) {
+        cx.brackets = msg.brackets;
+        cx.bracketsFrom = msg.from;
+        cx.bracketsTo = msg.to;
+        cx.bracketsExact = true;
+      }
+    }
+    this._view.requestFrame();
+    // The viewport may have moved past the range asked for while it was parsed.
+    this._want(false);
+  }
+
+  private _build(msg: Extract<LezerFromWorker, { type: 'tokens' }>): void {
+    const len = this._view.state.doc.length;
+    const to = Math.min(msg.to, len);
+    const w = this.window;
+    w.begin(msg.from, to);
+    const data = msg.data;
+    const ids = this._ids;
+    for (let o = 0; o + 2 < data.length; o += 3) {
+      const a = data[o]!;
+      if (a >= to) break;
+      w.add(a, Math.min(data[o + 1]!, to), ids[data[o + 2]!]!);
+    }
+    w.finish();
+  }
+}

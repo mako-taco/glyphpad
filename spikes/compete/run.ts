@@ -38,6 +38,7 @@ interface EditorConfig {
 }
 const ALL: EditorConfig[] = [
   { id: 'glyphpad', page: 'glyphpad' },
+  { id: 'glyphpad-worker', page: 'glyphpad', query: 'worker' },
   { id: 'codemirror6', page: 'codemirror' },
   { id: 'monaco', page: 'monaco' },
   { id: 'monaco-tuned', page: 'monaco', query: 'tuned' },
@@ -49,7 +50,7 @@ const EDITORS = only ? ALL.filter((e) => only.includes(e.id)) : ALL;
 // --- Build -------------------------------------------------------------------------------------------
 const core = (sub: string): string => resolve(root, 'packages/core/src', `${sub}.ts`);
 await build({
-  entryPoints: ['glyphpad', 'codemirror', 'monaco', 'ace'].map((p) => join(here, 'pages', `${p}.ts`)),
+  entryPoints: ['glyphpad', 'lezer.worker', 'codemirror', 'monaco', 'ace'].map((p) => join(here, 'pages', `${p}.ts`)),
   outdir: webDir,
   bundle: true,
   format: 'esm',

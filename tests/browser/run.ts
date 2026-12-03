@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright';
 
 const UPDATE = process.argv.includes('--update');
@@ -44,6 +45,9 @@ writeFileSync(
   join(outDir, 'index.html'),
   '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/overlay":"/packages/core/dist/overlay.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","glyphpad/fold":"/packages/core/dist/fold.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
+
+// The Lezer parse worker, bundled: import maps don't apply in workers.
+await build({ entryPoints: [join(here, 'lezer.worker.js')], outfile: join(outDir, 'lezer.worker.js'), bundle: true, format: 'esm', logLevel: 'warning' });
 
 const browser: Browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--font-render-hinting=none', `--js-flags=--allow-natives-syntax ${process.env.JSFLAGS ?? ''}`],
@@ -1662,6 +1666,30 @@ const tests: Record<string, () => Promise<void>> = {
     const after = await t(ctx, 'treeLen', v);
     check(after >= 262_144, `after the pause the tree reached ${after}`);
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async lezerWorker() {
+    // Lezer parsing in a worker (glyphpad/lang-lezer-worker) draws what the main-thread parser
+    // draws, before and after an edit, and answers bracket matching from the worker's pairs.
+    const ctx = await open(1);
+    const doc = `${SAMPLE}\nconst s = "(";\nf([1, 2]);\n`;
+    const main = await t(ctx, 'create', { doc, width: 560, height: 260, ext: ['sink', 'js', 'lightSyntax'] });
+    const work = await t(ctx, 'create', { doc, width: 560, height: 260, top: 280, ext: ['sink', 'jsWorker', 'lightSyntax'] });
+    check(await t(ctx, 'lezerWorkerTokens', work), 'no tokens from the Lezer worker');
+    let diff = await t(ctx, 'diff', await shot(ctx, main), await shot(ctx, work));
+    check(diff.pctOver32 === 0, `worker colors differ from main-thread colors: ${JSON.stringify(diff)}`);
+    const paren = doc.indexOf('f([') + 1;
+    check((await t(ctx, 'bracketMatch', work, paren)) === doc.lastIndexOf(')'), 'worker bracket pair');
+    check((await t(ctx, 'bracketMatch', work, doc.indexOf('"("') + 1)) === -2, 'a bracket in a string matched');
+    // Opening a block comment recolors everything after it.
+    for (const v of [main, work]) await t(ctx, 'edit', v, 0, 0, '/*');
+    check(await t(ctx, 'lezerWorkerTokens', work), 'no tokens after the edit');
+    await t(ctx, 'settle');
+    diff = await t(ctx, 'diff', await shot(ctx, main), await shot(ctx, work));
+    check(diff.pctOver32 === 0, `worker colors differ after an edit: ${JSON.stringify(diff)}`);
+    const errs = await t(ctx, 'extLog');
+    check(errs.errors.length === 0 && ctx.errors.length === 0, JSON.stringify([errs.errors, ctx.errors]));
     await ctx.context.close();
   },
 

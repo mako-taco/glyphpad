@@ -88,3 +88,16 @@ The document is the demo's generated JavaScript (`largeScript`, the M7 exit docu
 - **Typing cost**: glyphpad spends the most main-thread time per frame while typing in the 10 MB document (5.2 ms at 1×, 13.6 ms at 4×; Monaco-tuned 3.1 and 4.6). Latency is still fine because the extra work runs after the frame, on the idle clock, but at 4× it leaves little headroom. This is the main thing to look at next.
 - **Memory and DOM**: glyphpad has the smallest heap at both sizes and 16 DOM nodes. Ace keeps 158 MB of heap for the 10 MB document.
 - **Wheel distance**: glyphpad moves 50 px per `deltaY: 100` wheel event, half of what CM6 (native scrolling) does. Worth checking whether that is intended.
+
+## Parsing in a worker (`glyphpad-worker`)
+
+`--only=glyphpad,glyphpad-worker` compares the main-thread Lezer parser with the worker one (glyphpad/lang-lezer-worker), on the same machine after the typing fixes. Median of 3 runs.
+
+| Document | CPU | Type: main ms/frame (main thread / worker) | Type: latency p50 / p95 ms (main thread / worker) |
+|---|---|---:|---:|
+| 1 MB | 1× | 3.1 / 2.0 | 11.5 / 19.2 · 12.7 / 19.6 |
+| 1 MB | 4× | 6.7 / 4.5 | 13.0 / 20.9 · 18.9 / 20.8 |
+| 10 MB | 1× | 3.4 / 2.0 | 12.3 / 18.8 · 12.0 / 19.6 |
+| 10 MB | 4× | 6.5 / 4.1 | 12.8 / 21.8 · 16.6 / 20.7 |
+
+The worker takes about 40% off the main thread while typing. Scrolling, jumps, heap and first paint don't change. The p50 latency at 4× is higher because recolored tokens come back a frame later; until they do, the old colors are mapped through the edit.
