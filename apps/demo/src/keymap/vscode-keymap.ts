@@ -126,6 +126,7 @@ export const vscodeKeymap: readonly Binding[] = [
   // Demo shell
   b('mod+shift+p', 'demo.showCommands'),
   b('f1', 'demo.showCommands'),
+  b('mod+k mod+s', 'demo.openKeybindings'),
 ];
 
 /** Public commands deliberately left unbound, each with the reason (the audit checks this list). */

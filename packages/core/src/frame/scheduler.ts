@@ -13,6 +13,9 @@ export interface FrameHost {
   requestFrame(cb: (time: number) => void): void;
   requestIdle(cb: () => void): void;
   inputPending(): boolean;
+  /** Runs `cb` once after `ms` milliseconds of this host's time; returns an id for `clearTimer`. */
+  setTimer(cb: () => void, ms: number): number;
+  clearTimer(id: number): void;
 }
 
 /** A device budget shared by the Surfaces of one GpuDevice (plan §7.6.2). */
@@ -72,6 +75,8 @@ function defaultHost(): FrameHost {
       }
     },
     inputPending: () => g.navigator?.scheduling?.isInputPending?.() ?? false,
+    setTimer: (cb, ms) => setTimeout(cb, ms) as unknown as number,
+    clearTimer: (id) => clearTimeout(id),
   };
 }
 
