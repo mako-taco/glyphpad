@@ -50,3 +50,42 @@ export function longLine(bytes: number): string {
   const chunk = 'the quick brown fox jumps over the lazy dog 0123456789 ';
   return `${chunk.repeat(Math.ceil(bytes / chunk.length)).slice(0, bytes)}\n(end of the long line)`;
 }
+
+/** A JavaScript file of about `bytes` bytes: varied functions, classes, strings and comments (the M7 exit document). */
+export function largeScript(bytes: number): string {
+  const parts: string[] = ['// Generated JavaScript for the highlighting benchmark (plan §20, M7 exit).', "'use strict';", ''];
+  let size = 0;
+  for (let i = 0; size < bytes; i++) {
+    const block = [
+      `/**`,
+      ` * Block ${i}: a class, a function and some data.`,
+      ` */`,
+      `export class Widget${i} extends Base {`,
+      `  #count = ${i};`,
+      `  constructor(name = "widget-${i}", options = { size: ${i % 97}, enabled: ${i % 2 === 0} }) {`,
+      `    super(name);`,
+      `    this.options = options;`,
+      `  }`,
+      `  get label() { return \`\${this.name} #\${this.#count}\`; }`,
+      `  async load(url) {`,
+      `    const res = await fetch(url, { method: 'GET' }); // network`,
+      `    if (!res.ok) throw new Error('failed: ' + res.status);`,
+      `    return res.json();`,
+      `  }`,
+      `}`,
+      ``,
+      `function compute${i}(values, factor = ${(i % 13) + 0.5}) {`,
+      `  let total = 0;`,
+      `  for (const v of values) {`,
+      `    if (typeof v !== 'number' || Number.isNaN(v)) continue;`,
+      `    total += v * factor >= 0x${(i % 4096).toString(16)} ? v : -v; /* clamp */`,
+      `  }`,
+      `  return /^[a-z]+\\d*$/i.test(String(total)) ? null : total;`,
+      `}`,
+      ``,
+    ].join('\n');
+    parts.push(block);
+    size += block.length + 1;
+  }
+  return parts.join('\n');
+}

@@ -20,7 +20,7 @@ for (const dir of packages) {
         projectFolder: pkgDir,
         mainEntryPointFilePath: resolve(pkgDir, `dist/types/${entry}.d.ts`),
         compiler: { overrideTsconfig: { compilerOptions: { lib: ['es2022', 'dom'], skipLibCheck: true, types: [], strict: true }, include: ['dist/types'] } },
-        apiReport: { enabled: true, reportFileName: `${entry}.api.md`, reportFolder, reportTempFolder: resolve(pkgDir, '.tsbuild/api') },
+        apiReport: { enabled: true, reportFileName: `${entry.replaceAll('/', '-')}.api.md`, reportFolder, reportTempFolder: resolve(pkgDir, '.tsbuild/api') },
         docModel: { enabled: false },
         dtsRollup: { enabled: false },
         tsdocMetadata: { enabled: false },
@@ -38,9 +38,9 @@ for (const dir of packages) {
     } });
     const name = `${pkg.name}${entry === 'index' ? '' : `/${entry}`}`;
     if (result.apiReportChanged) {
-      if (local) console.log(`updated ${dir}/etc/${entry}.api.md`);
+      if (local) console.log(`updated ${dir}/etc/${entry.replaceAll('/', '-')}.api.md`);
       else {
-        console.error(`FAIL ${name}: the API changed; run \`pnpm api --local\` and commit ${dir}/etc/${entry}.api.md`);
+        console.error(`FAIL ${name}: the API changed; run \`pnpm api --local\` and commit ${dir}/etc/${entry.replaceAll('/', '-')}.api.md`);
         failed = true;
       }
     }

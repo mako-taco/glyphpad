@@ -12,6 +12,11 @@ import { search } from '../../packages/core/dist/search.bench.js';
 import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
+// Syntax highlighting (M7): subpath bundles and Lezer through the page's import map.
+import { lezer } from 'glyphpad/lang-lezer';
+import { dark as darkSyntax } from 'glyphpad/themes/dark';
+import { light as lightSyntax } from 'glyphpad/themes/light';
+import { parser as jsParser } from '@lezer/javascript';
 
 const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
@@ -88,8 +93,13 @@ function probePlugin(opts = {}) {
   });
 }
 
+const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '//' });
+
 /** Extension-API extensions by name, for `create({ ext })`. */
 const EXT = {
+  js: () => javascript,
+  lightSyntax: () => lightSyntax,
+  darkSyntax: () => darkSyntax,
   sink: () => exceptionSink.of((e, where) => extLog.errors.push([where, String(e?.message ?? e)])),
   lines: () => lineNumbers(),
   decos: () =>

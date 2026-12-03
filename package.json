@@ -63,6 +63,34 @@
       "limit": "1 KB"
     },
     {
+      "name": "glyphpad/highlight",
+      "path": "packages/core/dist/highlight.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "2 KB"
+    },
+    {
+      "name": "glyphpad/lang-lezer (adapter, excluding grammars)",
+      "path": "packages/core/dist/lang-lezer.js",
+      "ignore": [
+        "glyphpad",
+        "glyphpad/highlight",
+        "@lezer/common",
+        "@lezer/highlight"
+      ],
+      "limit": "15 KB"
+    },
+    {
+      "name": "glyphpad/themes/dark",
+      "path": "packages/core/dist/themes/dark.js",
+      "ignore": [
+        "glyphpad",
+        "glyphpad/highlight"
+      ],
+      "limit": "1 KB"
+    },
+    {
       "name": "glyphpad/active-line",
       "path": "packages/core/dist/active-line.js",
       "ignore": [
