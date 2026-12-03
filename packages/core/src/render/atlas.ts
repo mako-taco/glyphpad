@@ -1,7 +1,10 @@
 import { INFO_CELLS, INFO_COLOR, INFO_INVISIBLE } from '../layout/grid.js';
 import { frameClock } from '../frame/clock.js';
 
-// Bitmap glyph atlas at exact size (plan §6.2), regular style. Glyphs are rasterized with Canvas2D
+// Bitmap glyph atlas at exact size (plan §6.2), in four styles (§6.1): regular, bold, italic and
+// bold-italic, each a separate glyph keyed by (cluster, style). A font without a bold or italic face
+// gets the browser's synthetic one; a styled glyph wider than its cells is squeezed into them, and
+// italic overhang draws into the slot padding (half a cell on each side), which the quad covers. Glyphs are rasterized with Canvas2D
 // fillText at device pixel size into a strip canvas the height of one shelf and uploaded with
 // texSubImage3D straight from it (no readback). Monochrome glyphs go to R8 coverage pages and color
 // emoji to RGBA8 pages, both TEXTURE_2D_ARRAYs, packed by a shelf allocator in cell-aligned slots.
@@ -16,6 +19,9 @@ import { frameClock } from '../frame/clock.js';
 // atlas resets and every Surface using it lays out again (LRU eviction is later work).
 
 export const GLYPH_COLOR = 1;
+/** Glyph styles (bits): bold 1, italic 2. */
+export const GLYPH_BOLD = 1;
+export const GLYPH_ITALIC = 2;
 const TABLE_WIDTH = 1024;
 const MONO_PAGE = 2048;
 const COLOR_PAGE = 1024;
@@ -40,6 +46,8 @@ interface Page {
   x: number;
   canvas: OffscreenCanvas | HTMLCanvasElement | null;
   ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+  /** Style whose font the strip context has. */
+  font: number;
   /** Shelf whose strip the canvas currently holds (layer * size + shelfY), or -1. */
   strip: number;
   dirtyX0: number;
@@ -59,7 +67,7 @@ function makeCanvas(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {
 
 /** @cold */
 function newPage(size: number, format: number, internal: number): Page {
-  return { tex: null, size, layers: 0, layer: 0, shelfY: 0, x: 0, canvas: null, ctx: null, strip: -1, dirtyX0: 0, dirtyX1: 0, format, internal };
+  return { tex: null, size, layers: 0, layer: 0, shelfY: 0, x: 0, canvas: null, ctx: null, font: 0, strip: -1, dirtyX0: 0, dirtyX1: 0, format, internal };
 }
 
 export class GlyphAtlas {
@@ -83,9 +91,13 @@ export class GlyphAtlas {
   private _flags = new Uint8Array(256);
   private _info = new Uint8Array(256);
   private _cp = new Uint32Array(256);
+  private _style = new Uint8Array(256);
   private _text: (string | null)[] = [null];
   private _next = new Int32Array(256);
-  private readonly _ascii = new Int32Array(128).fill(-1);
+  /** Printable ASCII by style * 128 + code point. */
+  private readonly _ascii = new Int32Array(512).fill(-1);
+  /** CSS font strings by style. */
+  private readonly _fonts: readonly string[];
   private readonly _byCp = new Map<number, number>();
   private readonly _byHash = new Map<number, number>();
 
@@ -111,6 +123,8 @@ export class GlyphAtlas {
     this.key = key;
     this.font = font;
     this.pad = Math.ceil(font.cellW / 2);
+    const base = `${font.sizePx}px ${font.family}`;
+    this._fonts = [base, `bold ${base}`, `italic ${base}`, `italic bold ${base}`];
     this.maxPages = maxPages;
     this._mono = newPage(MONO_PAGE, 0x1903 /* RED */, 0x8229 /* R8 */);
     this._color = newPage(COLOR_PAGE, 0x1908 /* RGBA */, 0x8058 /* RGBA8 */);
@@ -182,33 +196,40 @@ export class GlyphAtlas {
     this.generation++;
   }
 
-  /** @hot Glyph for a cluster of one code point with layout info bits (see layout/grid). */
-  glyphCp(cp: number, info: number): number {
+  /**
+   * @hot Glyph for a cluster of one code point with layout info bits (see layout/grid), in `style`
+   * (GLYPH_BOLD | GLYPH_ITALIC). Placeholders and color emoji have one style.
+   */
+  glyphCp(cp: number, info: number, style = 0): number {
+    if ((info & (INFO_INVISIBLE | INFO_COLOR)) !== 0) style = 0;
     if (cp < 128 && (info & INFO_INVISIBLE) === 0) {
-      const g = this._ascii[cp]!;
+      const a = (style << 7) | cp;
+      const g = this._ascii[a]!;
       if (g >= 0) return g;
-      const n = this._alloc(cp, info, null);
-      if (n > 0) this._ascii[cp] = n;
+      const n = this._alloc(cp, info, null, style);
+      if (n > 0) this._ascii[a] = n;
       return n;
     }
-    const key = (info & INFO_INVISIBLE) !== 0 ? -cp - 1 : (info & INFO_COLOR) !== 0 ? cp + 0x200000 : cp;
+    // Keys stay below 2^26: code points < 0x110000, color offset 0x200000, times 4 styles.
+    const key = (info & INFO_INVISIBLE) !== 0 ? -cp - 1 : ((info & INFO_COLOR) !== 0 ? cp + 0x200000 : cp) * 4 + style;
     const g = this._byCp.get(key);
     if (g !== undefined) return g;
-    const n = this._alloc(cp, info, null);
+    const n = this._alloc(cp, info, null, style);
     if (n > 0) this._byCp.set(key, n);
     return n;
   }
 
   /** @hot Glyph for a multi-code-point cluster held in `units[start, start + len)`. */
-  glyphUnits(units: Uint16Array, start: number, len: number, info: number): number {
-    let h = 0x811c9dc5 ^ (info & INFO_COLOR);
+  glyphUnits(units: Uint16Array, start: number, len: number, info: number, style = 0): number {
+    if ((info & INFO_COLOR) !== 0) style = 0;
+    let h = 0x811c9dc5 ^ (info & INFO_COLOR) ^ (style << 8);
     for (let i = 0; i < len; i++) h = Math.imul(h ^ units[start + i]!, 0x01000193);
     h >>>= 0;
     const first = this._byHash.get(h);
     let g = first === undefined ? 0 : first;
     while (g > 0) {
       const t = this._text[g]!;
-      if (t.length === len && (this._info[g]! & INFO_COLOR) === (info & INFO_COLOR)) {
+      if (t.length === len && (this._info[g]! & INFO_COLOR) === (info & INFO_COLOR) && this._style[g] === style) {
         let same = true;
         for (let i = 0; i < len; i++) {
           if (t.charCodeAt(i) !== units[start + i]) {
@@ -223,7 +244,7 @@ export class GlyphAtlas {
     let text = '';
     // mem-allow: the cluster string is built once, when the glyph is first seen
     for (let i = 0; i < len; i++) text += String.fromCharCode(units[start + i]!);
-    const n = this._alloc(units[start]!, info, text);
+    const n = this._alloc(units[start]!, info, text, style);
     if (n > 0) {
       this._next[n] = first === undefined ? 0 : first;
       this._byHash.set(h, n);
@@ -232,7 +253,7 @@ export class GlyphAtlas {
   }
 
   /** @hot Reserves a table entry and atlas slot; returns 0 when the page cap is reached. */
-  private _alloc(cp: number, info: number, text: string | null): number {
+  private _alloc(cp: number, info: number, text: string | null, style: number): number {
     const color = (info & INFO_COLOR) !== 0;
     const cells = info & INFO_CELLS;
     const page = color ? this._color : this._mono;
@@ -261,6 +282,7 @@ export class GlyphAtlas {
     this._flags[g] = color ? GLYPH_COLOR : 0;
     this._info[g] = info;
     this._cp[g] = cp;
+    this._style[g] = style;
     this._next[g] = 0;
     this._text[g] = text;
     page.x += slotW;
@@ -318,6 +340,11 @@ export class GlyphAtlas {
     if ((info & INFO_INVISIBLE) !== 0) {
       this._placeholder(ctx, this._cp[g]!, x + this.pad, w);
     } else {
+      const style = this._style[g]!;
+      if (page.font !== style) {
+        ctx.font = this._fonts[style]!;
+        page.font = style;
+      }
       // mem-allow: the glyph string is built once, when the glyph is first rasterized
       const text = this._text[g] ?? String.fromCodePoint(this._cp[g]!);
       // mem-allow: TextMetrics once per glyph, to fit fallback glyphs into their cells
@@ -374,7 +401,8 @@ export class GlyphAtlas {
   private _makeStrip(page: Page): void {
     page.canvas = makeCanvas(page.size, this.font.lineH);
     const ctx = page.canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
-    ctx.font = `${this.font.sizePx}px ${this.font.family}`;
+    ctx.font = this._fonts[0]!;
+    page.font = 0;
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#fff';
     page.ctx = ctx;
@@ -488,6 +516,7 @@ export class GlyphAtlas {
     this._cells = g8(this._cells);
     this._flags = g8(this._flags);
     this._info = g8(this._info);
+    this._style = g8(this._style);
     const cp = new Uint32Array(n);
     cp.set(this._cp);
     this._cp = cp;

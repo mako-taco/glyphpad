@@ -98,6 +98,17 @@ const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '/
 /** Extension-API extensions by name, for `create({ ext })`. */
 const EXT = {
   js: () => javascript,
+  /** One line per style, then styles mixed inside a line (§6.1). */
+  fontStyles: () =>
+    decorations.of(
+      Decoration.set([
+        { from: 0, to: 24, value: Decoration.mark({ fontWeight: 'bold' }) },
+        { from: 25, to: 49, value: Decoration.mark({ fontStyle: 'italic' }) },
+        { from: 50, to: 74, value: Decoration.mark({ fontWeight: 'bold', fontStyle: 'italic', color: '#b3261e' }) },
+        { from: 80, to: 85, value: Decoration.mark({ fontWeight: 'bold' }) },
+        { from: 82, to: 90, value: Decoration.mark({ fontStyle: 'italic' }) },
+      ]),
+    ),
   lightSyntax: () => lightSyntax,
   darkSyntax: () => darkSyntax,
   sink: () => exceptionSink.of((e, where) => extLog.errors.push([where, String(e?.message ?? e)])),
@@ -225,10 +236,20 @@ function fx(spec) {
   return out;
 }
 
+/** The four faces of §6.1, so bold and italic tokens use real faces rather than synthetic ones. */
+const FACES = [
+  ['Regular', 'normal', 'normal'],
+  ['Bold', 'bold', 'normal'],
+  ['Italic', 'normal', 'italic'],
+  ['BoldItalic', 'bold', 'italic'],
+];
+
 async function loadFont() {
-  const face = new FontFace(FAMILY, 'url(/tests/browser/fonts/JetBrainsMono-Regular.woff2)');
-  await face.load();
-  document.fonts.add(face);
+  for (const [file, weight, style] of FACES) {
+    const face = new FontFace(FAMILY, `url(/tests/browser/fonts/JetBrainsMono-${file}.woff2)`, { weight, style });
+    await face.load();
+    document.fonts.add(face);
+  }
   await document.fonts.load(`14px "${FAMILY}"`);
 }
 const fontReady = loadFont();

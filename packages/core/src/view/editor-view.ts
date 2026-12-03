@@ -35,7 +35,7 @@ import type { FrameGraph } from '../gpu/graph.js';
 import { frameGraphModule } from '../render/pass.js';
 import { InstanceStreams, STREAM_CELL, STREAM_FG, STREAM_GLYPH } from '../render/instances.js';
 import { RECT_FLOATS, Surface } from '../render/surface.js';
-import { parseColor, STYLE_LINE, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE } from '../soa/intern.js';
+import { parseColor, STYLE_BOLD, STYLE_ITALIC, STYLE_LINE, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE } from '../soa/intern.js';
 import { ChunkedLineTable, type LineColumn } from '../soa/line-table.js';
 import { RangeCursor, type RangeSet } from '../soa/range-set.js';
 import type { Extension } from '../state/extension.js';
@@ -262,6 +262,8 @@ export class EditorView implements FrameClient, IdleTask {
 
   private readonly _dirty = new DoubleDirtySet();
   private readonly _cells = new LineCells();
+  /** Font style bits per cell of the row being decorated (scratch). */
+  private _cellStyle = new Uint8Array(256);
   private _dirtySlots = new Int32Array(256);
   private _dirtyStart = new Int32Array(257);
   private readonly _longLines = new LongLineCache();
@@ -1876,25 +1878,55 @@ export class EditorView implements FrameClient, IdleTask {
     d.flags |= DIRTY_SELECTION;
   }
 
-  /** @hot Decoration text colors over a row's fresh instances, lowest precedence first. */
+  /**
+   * @hot Decoration text colors and font styles over a row's fresh instances, lowest precedence
+   * first. Bold and italic from any set combine; a styled cell gets the glyph in that style (§6.1).
+   */
   private _decorateRow(from: number, to: number, c0: number, count: number, start: number): void {
-    const off = this._cells.off;
+    const cells = this._cells;
+    const off = cells.off;
     const fgOut = this.surface.streams.fg;
     const cur = this._deco;
     const fgs = styles.fg;
+    const flags = styles.flags;
+    if (this._cellStyle.length < count) this._growCellStyle(count);
+    const cs = this._cellStyle;
+    cs.fill(0, 0, count);
+    let styled = false;
     for (let k = 0; k < this._decoCount; k++) {
       cur.reset(this._decoSets[k]!, from);
       let i = 0;
       while (cur.next()) {
         if (cur.from > to) break;
-        const color = fgs[cur.valueId]!;
-        if (color === 0) continue;
+        const id = cur.valueId;
+        const color = fgs[id]!;
+        const st = flags[id]! & (STYLE_BOLD | STYLE_ITALIC);
+        if (color === 0 && st === 0) continue;
         const a = cur.from - from;
         const b = cur.to - from;
         while (i < count && off[c0 + i]! < a) i++;
-        for (let j = i; j < count && off[c0 + j]! < b; j++) fgOut[start + j] = color;
+        for (let j = i; j < count && off[c0 + j]! < b; j++) {
+          if (color !== 0) fgOut[start + j] = color;
+          cs[j] = cs[j]! | st;
+        }
+        if (st !== 0) styled = true;
       }
     }
+    if (!styled) return;
+    const atlas = this.surface.atlas;
+    const glyphs = this.surface.streams.glyph;
+    for (let j = 0; j < count; j++) {
+      const st = cs[j]!;
+      if (st === 0) continue;
+      const ci = c0 + j;
+      const info = cells.info[ci]!;
+      glyphs[start + j] = (info & INFO_MULTI) !== 0 ? atlas.glyphUnits(cells.units, cells.ustart[ci]!, cells.ulen[ci]!, info, st) : atlas.glyphCp(cells.cp[ci]!, info, st);
+    }
+  }
+
+  /** @cold */
+  private _growCellStyle(count: number): void {
+    this._cellStyle = new Uint8Array(Math.max(count, this._cellStyle.length * 2));
   }
 
   /** @hot Decoration rectangles for the visible lines: backgrounds under the text, or lines over it. */
