@@ -34,8 +34,11 @@ const trailingBox = $<HTMLInputElement>('trailing');
 const hoverBox = $<HTMLInputElement>('hover');
 /** The syntax theme follows the theme selector; documents with a language get highlighting (M7). */
 const syntaxColors = new Compartment();
-const typescript = lezer({ parser: jsParser.configure({ dialect: 'ts' }), name: 'typescript', lineComment: '//' });
-const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '//' });
+// ?worker parses the Lezer languages in Web Workers (glyphpad/lang-lezer-worker); the build bundles them.
+const inWorker = new URLSearchParams(location.search).has('worker');
+const lezerWorker = (name: string) => (inWorker ? () => new Worker(new URL(`${name}.worker.js`, document.baseURI), { type: 'module' }) : undefined);
+const typescript = lezer({ parser: jsParser.configure({ dialect: 'ts' }), name: 'typescript', lineComment: '//', worker: lezerWorker('typescript') });
+const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '//', worker: lezerWorker('javascript') });
 // A TextMate grammar in a worker (glyphpad/lang-textmate); the build copies the worker, WASM and grammar beside the page.
 const python = textmate({
   scopeName: 'source.python',
@@ -160,6 +163,15 @@ if (params.has('blur') && params.get('blur') !== '0') {
   if (strength > 0 && strength <= 1) blurStrength.value = String(strength);
 }
 document.documentElement.dataset.theme = themeSel.value;
+const workerBox = $<HTMLInputElement>('worker');
+workerBox.checked = inWorker;
+workerBox.addEventListener('change', () => {
+  const url = new URL(location.href);
+  if (workerBox.checked) url.searchParams.set('worker', '');
+  else url.searchParams.delete('worker');
+  url.searchParams.set('doc', docSel.value);
+  location.href = url.href;
+});
 
 docSel.addEventListener('change', () => {
   status.textContent = 'Generating…';

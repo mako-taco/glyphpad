@@ -40,6 +40,22 @@ await build({
   minify: true,
   logLevel: 'warning',
 });
+// The Lezer parse workers for `?worker` (glyphpad/lang-lezer-worker), one per language.
+await Promise.all(
+  ['javascript', 'typescript'].map((name) =>
+    build({
+      entryPoints: [resolve(dir, `src/${name}.worker.ts`)],
+      outfile: resolve(out, `${name}.worker.js`),
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      target: 'es2022',
+      minify: true,
+      define: { __DEV__: 'false', __BENCH__: 'false' },
+      logLevel: 'warning',
+    }),
+  ),
+);
 const core = createRequire(resolve(dir, '../../packages/core/package.json'));
 mkdirSync(resolve(out, 'grammars'), { recursive: true });
 copyFileSync(core.resolve('vscode-oniguruma/release/onig.wasm'), resolve(out, 'onig.wasm'));
