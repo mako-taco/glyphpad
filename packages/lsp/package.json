@@ -1,0 +1,27 @@
+{
+  "name": "@glyphpad/lsp",
+  "version": "0.0.0",
+  "description": "Language Server Protocol client for glyphpad: document sync, diagnostics, hover and go-to-definition over pluggable transports (Web Worker, WebSocket, MessagePort).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "development": "./dist/index.dev.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "peerDependencies": {
+    "glyphpad": "workspace:*"
+  },
+  "devDependencies": {
+    "glyphpad": "workspace:*"
+  },
+  "scripts": {
+    "build": "node ../../scripts/build-package.mjs ."
+  }
+}

@@ -215,7 +215,7 @@
       "ignore": [
         "glyphpad"
       ],
-      "limit": "8 KB"
+      "limit": "7 KB"
     },
     {
       "name": "@glyphpad/keys",
@@ -229,6 +229,15 @@
         "@glyphpad/keys"
       ],
       "limit": "1 KB"
+    },
+    {
+      "name": "@glyphpad/lsp",
+      "path": "packages/lsp/dist/index.js",
+      "ignore": [
+        "glyphpad",
+        "glyphpad/tooltip"
+      ],
+      "limit": "7 KB"
     },
     {
       "name": "@glyphpad/motion-blur",

@@ -4,6 +4,7 @@
     { "path": "packages/core" },
     { "path": "packages/keys" },
     { "path": "packages/motion-blur" },
+    { "path": "packages/lsp" },
     { "path": "apps/demo" },
     { "path": "spikes" }
   ]

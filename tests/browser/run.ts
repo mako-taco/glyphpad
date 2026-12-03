@@ -1340,6 +1340,8 @@ const tests: Record<string, () => Promise<void>> = {
     check(await page.isHidden('.keybindings'), 'Escape did not close the shortcuts editor');
 
     // Plugin showcase: the breakpoint gutter, trailing whitespace and the hover tooltip.
+    // The language server's hover would take the tooltip slot.
+    await page.uncheck('#lsp');
     for (const id of ['bp', 'trailing', 'hover']) await page.check(`#${id}`);
     await reset('let word = word;  ');
     // The breakpoint gutter widens the gutter with the next frame.
@@ -1511,6 +1513,70 @@ const tests: Record<string, () => Promise<void>> = {
     const failed = results.filter((r) => !r[1]);
     for (const [name, ok, got] of results) if (!ok || TIMING) console.log(`    ${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `: ${got}`}`);
     check(failed.length === 0, `${failed.length} of ${results.length} parity items failed`);
+    check(errors.length === 0, errors.join('\n'));
+    await context.close();
+  },
+
+  async demoLanguageServer() {
+    // @glyphpad/lsp in the demo: the TypeScript language server runs in a Web Worker for the sample
+    // document. Diagnostics arrive after edits, hover shows types, F12 and Ctrl+click (Linux) jump.
+    const context = await browser.newContext({ viewport: { width: 1100, height: 700 } });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    page.on('console', (m) => void (m.type() === 'error' && errors.push(m.text())));
+    await page.goto(`${origin}/apps/demo/dist/index.html`);
+    await page.waitForFunction(() => (window as any).view?.hasFocus);
+    const ev = <T>(fn: string): Promise<T> => page.evaluate(`(() => { const view = window.view; ${fn} })()`) as Promise<T>;
+    const at = (pos: number) => ev<{ x: number; y: number }>(`const c = view.coordsAtPos(${pos}); const r = view.dom.getBoundingClientRect(); return { x: r.left + c.left + view.metrics.cellW / view.metrics.dpr / 2, y: r.top + (c.top + c.bottom) / 2 };`);
+    const head = () => ev<number>('view._input._catchUp(); const s = view.state.selection; return s.head(s.main);');
+    const tooltip = () => page.evaluate(() => [...document.querySelectorAll('.glyphpad-tooltip')].map((e) => e.textContent).join(' | '));
+    const DOC = 'interface Point {\n  x: number;\n}\n\nconst origin: Point = { x: 0 };\nconst label: number = "zero";\n';
+    await ev(`view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: ${JSON.stringify(DOC)} }, selection: { anchor: 0 } }); view.focus(); view.scrollTo({ top: 0, left: 0 });`);
+
+    // The worker loads the compiler and the standard library first; diagnostics follow the edit.
+    const hovered = async (pos: number, want: string): Promise<string> => {
+      let got = '';
+      for (let i = 0; i < 40 && !got.includes(want); i++) {
+        await page.mouse.move(5, 5);
+        const p = await at(pos);
+        await page.mouse.move(p.x, p.y);
+        await page.waitForTimeout(500);
+        got = await tooltip();
+      }
+      return got;
+    };
+    const labelPos = DOC.indexOf('label') + 1;
+    const diag = await hovered(labelPos, '2322');
+    check(diag.includes("Type 'string' is not assignable to type 'number'"), `diagnostic in the hover: ${JSON.stringify(diag)}`);
+    check(diag.includes('const label: number'), `hover type: ${JSON.stringify(diag)}`);
+
+    // Ctrl+click (Cmd+click on macOS) on a use jumps to the declaration.
+    await page.mouse.move(5, 5);
+    const mod = (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? 'Meta' : 'Control';
+    const use = DOC.indexOf('Point', DOC.indexOf('origin')) + 2;
+    const p = await at(use);
+    await page.keyboard.down(mod);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.keyboard.up(mod);
+    let pos = -1;
+    for (let i = 0; i < 20 && pos !== DOC.indexOf('Point'); i++) {
+      await page.waitForTimeout(100);
+      pos = await head();
+    }
+    check(pos === DOC.indexOf('Point'), `Ctrl+click went to ${pos}, not ${DOC.indexOf('Point')}`);
+
+    // F12 on `x` in the object literal jumps to the property.
+    await ev(`view.dispatch({ selection: { anchor: ${DOC.indexOf('x: 0') + 1} } }); view.focus();`);
+    await page.keyboard.press('F12');
+    pos = -1;
+    for (let i = 0; i < 20 && pos !== DOC.indexOf('x: number'); i++) {
+      await page.waitForTimeout(100);
+      pos = await head();
+    }
+    check(pos === DOC.indexOf('x: number'), `F12 went to ${pos}, not ${DOC.indexOf('x: number')}`);
     check(errors.length === 0, errors.join('\n'));
     await context.close();
   },

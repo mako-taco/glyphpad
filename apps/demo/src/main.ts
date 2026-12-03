@@ -7,6 +7,8 @@ import { statsOverlay } from '../../../packages/core/src/stats.js';
 import { light as lightSyntax } from '../../../packages/core/src/themes/light.js';
 import { parser as jsParser } from '@lezer/javascript';
 import { motionBlur } from '../../../packages/motion-blur/src/index.js';
+import { LanguageServerClient, languageServer, workerTransport, type Location } from '../../../packages/lsp/src/index.js';
+import { SAMPLE_URI, serverFiles } from './lsp/files.js';
 import { largeScript, longLine, manyLines, pythonSample, sampleDoc } from './docs.js';
 import { Shell } from './keymap/shell.js';
 import { breakpoints, trailingWhitespace, wordInfo } from './showcase.js';
@@ -47,6 +49,45 @@ const python = textmate({
   wasmUrl: new URL('onig.wasm', document.baseURI),
 });
 const status = $<HTMLSpanElement>('status');
+const lspBox = $<HTMLInputElement>('lsp');
+/** The language server extension, a compartment of every state; only the sample document has a server. */
+const lspSlot = new Compartment();
+let tsClient: LanguageServerClient | null = null;
+
+/** The TypeScript language server, started in a Web Worker the first time a document needs it (@glyphpad/lsp). */
+function typescriptServer(): LanguageServerClient {
+  if (!tsClient || tsClient.closed) {
+    tsClient = new LanguageServerClient({
+      transport: workerTransport(new URL('typescript-server.worker.js', document.baseURI)),
+      initializationOptions: { files: serverFiles },
+    });
+    tsClient.ready.then(
+      (r) => console.info(`language server ready: ${r.serverInfo?.name ?? '?'} ${r.serverInfo?.version ?? ''}`),
+      (e: unknown) => console.warn('language server failed to start', e),
+    );
+  }
+  return tsClient;
+}
+
+/** Definitions in other files (the declarations, the standard library) show in the status bar. */
+function openLocation(loc: Location): void {
+  const name = loc.uri.slice(loc.uri.lastIndexOf('/') + 1);
+  status.textContent = `Definition in ${name}:${loc.range.start.line + 1}:${loc.range.start.character + 1} (another file)`;
+}
+
+let sampleLsp: { client: LanguageServerClient; ext: Extension } | null = null;
+
+function lspExtension(key: string): Extension {
+  if (!lspBox.checked || key !== 'sample') return [];
+  const client = typescriptServer();
+  // The same extension value each time, so reconfiguring a state that has it changes nothing.
+  if (sampleLsp?.client !== client) sampleLsp = { client, ext: languageServer({ client, uri: SAMPLE_URI, languageId: 'typescript', openLocation }) };
+  return sampleLsp.ext;
+}
+
+function applyLsp(): void {
+  view?.dispatch({ effects: lspSlot.reconfigure(lspExtension(shownKey)) });
+}
 const shell = new Shell($<HTMLSpanElement>('keys-status'));
 
 const docs: Record<string, () => string> = {
@@ -63,7 +104,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [basicSetup, statsOverlay(), shell.extensions, effects.of(blurExtension()), showcase.of(showcaseExtensions()), languages[key] ?? [], syntaxColors.of(syntaxTheme())] });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [basicSetup, statsOverlay(), shell.extensions, effects.of(blurExtension()), showcase.of(showcaseExtensions()), languages[key] ?? [], lspSlot.of(lspExtension(key)), syntaxColors.of(syntaxTheme())] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }
@@ -133,6 +174,7 @@ function mount(): void {
   applyBlur();
   applyShowcase();
   applySyntaxTheme();
+  applyLsp();
   view.focus();
   (window as unknown as { view: EditorView | null }).view = view;
 }
@@ -156,6 +198,7 @@ async function loadFont(): Promise<void> {
 const params = new URLSearchParams(location.search);
 if (params.get('theme') === 'dark' || (!params.has('theme') && matchMedia('(prefers-color-scheme: dark)').matches)) themeSel.value = 'dark';
 if (params.has('doc') && docs[params.get('doc')!]) docSel.value = params.get('doc')!;
+if (params.has('nolsp')) lspBox.checked = false;
 // ?blur turns motion blur on; ?blur=0.8 also sets its strength.
 if (params.has('blur') && params.get('blur') !== '0') {
   blurBox.checked = true;
@@ -183,6 +226,7 @@ docSel.addEventListener('change', () => {
     applyBlur();
     applyShowcase();
     applySyntaxTheme();
+    applyLsp();
     view?.focus();
   }, 16);
 });
@@ -196,6 +240,7 @@ statsBox.addEventListener('change', () => view?.setStatsOverlay(statsBox.checked
 blurBox.addEventListener('change', applyBlur);
 blurStrength.addEventListener('input', applyBlur);
 for (const box of [bpBox, trailingBox, hoverBox]) box.addEventListener('change', applyShowcase);
+lspBox.addEventListener('change', applyLsp);
 
 // --- Metrics recording (apps/demo/METRICS.md) ------------------------------------------------------
 

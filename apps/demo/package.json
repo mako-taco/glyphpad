@@ -6,9 +6,13 @@
   "description": "Demo editor: glyphpad with the @glyphpad/keys VS Code keymap, a command palette, large documents, themes and the stats overlay.",
   "dependencies": {
     "@glyphpad/keys": "workspace:*",
+    "@glyphpad/lsp": "workspace:*",
     "@glyphpad/motion-blur": "workspace:*",
     "@lezer/javascript": "^1.5.7",
-    "glyphpad": "workspace:*"
+    "glyphpad": "workspace:*",
+    "typescript-6": "npm:typescript@^6.0.3",
+    "vscode-languageserver": "^11.0.2",
+    "vscode-languageserver-textdocument": "^1.0.16"
   },
   "scripts": {
     "build": "node build.mjs",

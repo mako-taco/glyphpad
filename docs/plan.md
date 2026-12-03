@@ -1209,6 +1209,8 @@ Each milestone ends with a demo page and green CI gates. The riskiest unknowns, 
 
 Post-1.0 candidates: opt-in programming ligatures (D3), minimap (as a GPU pass), published keymap presets (VS Code, vim, emacs; D20), Tree-sitter adapter, language-server bridge helpers, WebGPU renderer.
 
+*As built (ahead of plan):* the language-server bridge is `@glyphpad/lsp`, on the public API only. A `LanguageServerClient` speaks JSON-RPC over a pluggable transport (`workerTransport` for servers that run in a Web Worker, `webSocketTransport` for out-of-process servers behind a bridge, `messagePortTransport`); `languageServer({ client, uri, languageId })` syncs the document incrementally from `iterChanges`, draws diagnostics as squiggles in a render layer, shows hover through `glyphpad/tooltip`, and adds `lsp.goToDefinition` plus Cmd/Ctrl+click (other documents go to the host's `openLocation`). The demo runs a TypeScript language server (TypeScript's LanguageService behind `vscode-languageserver`) in a worker for the sample document.
+
 ## 21. Key risks
 
 | Risk | Mitigation |

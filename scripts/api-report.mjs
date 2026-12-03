@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const local = process.argv.includes('--local');
-const packages = ['packages/core', 'packages/keys'];
+const packages = ['packages/core', 'packages/keys', 'packages/lsp'];
 let failed = false;
 for (const dir of packages) {
   const pkgDir = resolve(dir);

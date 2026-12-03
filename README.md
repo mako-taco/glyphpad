@@ -13,6 +13,8 @@ A framework-agnostic TypeScript library for high-performance code editing, rende
 |---|---|
 | `packages/core` | `glyphpad`: text buffer (piece tree), change sets, transactions, selections, struct-of-arrays containers, memory-discipline infrastructure |
 | `packages/keys` | `@glyphpad/keys`: standalone keybinding library (scaffold) |
+| `packages/lsp` | `@glyphpad/lsp`: Language Server Protocol client (document sync, diagnostics, hover, go-to-definition) over Web Worker, WebSocket or MessagePort transports |
+| `packages/motion-blur` | `@glyphpad/motion-blur`: motion blur while scrolling, a GPU post pass on the public API |
 | `apps/demo` | Demo editor (scaffold until M4) |
 | `tools/lint-plugin-glyphpad-mem` | `mem/*` lint rules for the memory discipline (ESLint plugin API, run by oxlint) |
 | `spikes` | M0/M1b benchmarks and browser spikes |

@@ -3,8 +3,8 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": ".tsbuild",
-    "paths": { "glyphpad": ["../../packages/core/src/index.ts"] }
+    "paths": { "glyphpad": ["../../packages/core/src/index.ts"], "glyphpad/tooltip": ["../../packages/core/src/tooltip.ts"] }
   },
   "include": ["src"],
-  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/keys" }, { "path": "../../packages/motion-blur" }]
+  "references": [{ "path": "../../packages/core" }, { "path": "../../packages/keys" }, { "path": "../../packages/motion-blur" }, { "path": "../../packages/lsp" }]
 }

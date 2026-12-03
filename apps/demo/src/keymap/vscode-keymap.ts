@@ -137,6 +137,8 @@ export const vscodeKeymap: readonly Binding[] = [
   b('mod+-', 'editor.zoomOut'),
   b('mod+0', 'editor.zoomReset'),
 
+  // Language server (@glyphpad/lsp; registered when a document has a server)
+  b('f12', 'lsp.goToDefinition', T),
   // Demo shell
   b('mod+shift+p', 'demo.showCommands'),
   b('f1', 'demo.showCommands'),

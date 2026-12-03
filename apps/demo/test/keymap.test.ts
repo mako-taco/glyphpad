@@ -11,7 +11,7 @@ import { unboundCommands, vscodeKeymap } from '../src/keymap/vscode-keymap.js';
 // Action audit (plan §10.1): every binding targets a public command, and every public command is
 // bound on some platform or allow-listed with a reason.
 
-const publicIds = new Set<string>([...builtinCommands.map((c) => c.id), ...viewCommands.map((c) => c.id), ...demoCommandIds, ...searchCommands.map((c) => c.id), ...foldCommands.map((c) => c.id), ...syntaxCommandInfos.map((c) => c.id), 'brackets.deleteBracketPair']);
+const publicIds = new Set<string>([...builtinCommands.map((c) => c.id), ...viewCommands.map((c) => c.id), ...demoCommandIds, ...searchCommands.map((c) => c.id), ...foldCommands.map((c) => c.id), ...syntaxCommandInfos.map((c) => c.id), 'brackets.deleteBracketPair', 'lsp.goToDefinition']);
 const platforms: Platform[] = ['mac', 'win', 'linux'];
 
 describe('VS Code keymap audit', () => {
