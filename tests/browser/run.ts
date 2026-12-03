@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -1305,6 +1305,30 @@ const tests: Record<string, () => Promise<void>> = {
       const sel = (await t(ctx, 'sel', v)).ranges[0];
       check(sel[0] === 53 && sel[1] > 53, `line-number click selected ${JSON.stringify(sel)}`);
       check(log.errors.length === 0 && (await t(ctx, 'extLog')).errors.length === 0, `exception sink: ${JSON.stringify(log.errors)}`);
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async highlightGoldens() {
+    // §16: Lezer JavaScript highlighting with the light and dark syntax themes.
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, ext: ['sink', 'js', 'lightSyntax'] });
+      let err = await golden(ctx, `highlight-light-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      const d = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 240, theme: { background: '#1e1e1e', foreground: '#d4d4d4' }, ext: ['sink', 'js', 'darkSyntax'] });
+      err = await golden(ctx, `highlight-dark-dpr${dpr}`, await shot(ctx, d));
+      check(!err, err);
+      // Opening a block comment recolors the rest of the document; closing it restores the colors.
+      const before = await shot(ctx, v);
+      await t(ctx, 'edit', v, 0, 0, '/* ');
+      err = await golden(ctx, `highlight-comment-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      await t(ctx, 'edit', v, 0, 3, '');
+      const diff = await t(ctx, 'diff', before, await shot(ctx, v));
+      check(diff.pctOver32 === 0, `colors after undoing the comment differ: ${JSON.stringify(diff)}`);
+      check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink saw errors');
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();
     }

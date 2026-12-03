@@ -40,13 +40,22 @@ await Promise.all([
 
 // Subpath entries (`buildEntries` in package.json) import the main entry as the package itself,
 // so a page that loads both gets one copy of it. Their modules reach the core only through it.
+// Likewise an entry that imports another entry (glyphpad/lang-lezer uses glyphpad/highlight) imports
+// it by its subpath, so both share one copy of its facets and tables.
 const mainEntry = resolve(pkgDir, 'src/index.js');
+const entryPaths = new Map((pkg.buildEntries ?? []).map((name) => [resolve(pkgDir, `src/${name}.js`), `${pkg.name}/${name}`]));
 const external = {
   name: 'main-entry-external',
   setup(b) {
-    b.onResolve({ filter: /^\.\.?\/index\.js$/ }, (args) => (resolve(args.resolveDir, args.path) === mainEntry ? { path: pkg.name, external: true } : undefined));
+    b.onResolve({ filter: /^\.\.?\/.*\.js$/ }, (args) => {
+      const target = resolve(args.resolveDir, args.path);
+      if (target === mainEntry) return { path: pkg.name, external: true };
+      const sub = entryPaths.get(target);
+      return sub !== undefined ? { path: sub, external: true } : undefined;
+    });
   },
 };
+
 const benchEntries = pkg.exports?.['.']?.bench !== undefined;
 await Promise.all(
   (pkg.buildEntries ?? []).flatMap((name) => [
