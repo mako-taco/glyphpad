@@ -21,6 +21,7 @@
     "spike:soa": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/soa-containers/bench.ts",
     "spike:m1b": "pnpm build && node --expose-gc --max-semi-space-size=256 --max-old-space-size=8192 --import tsx spikes/m1b-commands/bench.ts",
     "spike:browser": "tsx spikes/browser/run.ts",
+    "spike:compete": "tsx spikes/compete/run.ts",
     "test:browser": "pnpm build && pnpm demo:build && tsx tests/browser/run.ts",
     "demo:build": "pnpm --filter @glyphpad/demo run build",
     "metrics:summary": "tsx apps/demo/scripts/summarize-metrics.ts",
