@@ -684,6 +684,7 @@ gutter({
 - **Overlays** (tooltips, autocomplete, hover cards, lightbulbs): `showTooltip.of({ pos, above?, create: (view) => ({ dom, mount?, update?, destroy? }) })`. The view positions DOM elements with `coordsAtPos`, keeps them in sync with scrolling, clamps them to the editor or window, and hides them when their anchor scrolls out of view. Hover tooltips get a `hoverTooltip(source, { delay })` helper.
 - **Panels**: `showPanel.of((view) => ({ dom, top: true }))` docks DOM at the top or bottom (search bar, status line). Panels take space from the canvas viewport. They bind no keys; a focused panel publishes context keys (`searchInputFocus`) so a binding layer can scope bindings to it.
 - Overlay DOM lives in an editor-owned layer that inherits theme CSS variables, so plugins style it with ordinary CSS.
+- *As built (M6b):* `glyphpad/tooltip` has `showTooltip`, `hoverTooltip(source, { delay })`, `tooltipBox` and the `tooltips` host; `glyphpad/panel` has `showPanel` and the `panels` host, which wraps `view.dom` in a flex column so panels take height from the canvas. Both set `--gp-background`, `--gp-foreground`, `--gp-selection` and `--gp-gutter` from `view.theme`, and follow the new `theme` view event. Tooltips are placed with `coordsAtPos` and reposition on `scroll`; that path allocates (DOM style strings), which is why it sits outside the zero-allocation suites.
 
 ### 8.7 Events and hooks
 - `EditorView.updateListener.of((u) => …)`: runs after each transaction on the event clock, without layout (commit, save, telemetry). View plugins get the coalesced per-frame update instead.
@@ -733,6 +734,12 @@ const spacePan = inputHooks.of({
 
 ### 8.9 Built-in extensions (out of the box)
 Shipped as subpath exports and combined in `basicSetup`: line numbers, active line highlight, bracket matching, auto-close brackets, auto-indent, comment toggle, search and replace panel (regex, case, whole word, in selection), occurrence highlighting, folding (indentation-based plus syntax-based), indent guides, whitespace rendering, history, and a read-only toggle. **None of them bind keys.** Each exposes commands and context keys, and the demo app's VS Code keymap (§12) shows how to bind them.
+
+*As built (M6b):* each is its own subpath on the public API only, and the ones that draw use render layers, so cursor moves and scrolling relayout no rows.
+- `glyphpad/active-line` (`highlightActiveLine`), `glyphpad/occurrences` (`highlightOccurrences`: the selection, or the word at the cursor), `glyphpad/indent-guides` (`indentGuides`) and `glyphpad/whitespace` (`highlightWhitespace`, modes `all`, `trailing`, `selection`). The core's `LayerSink` gains `box(line, col, x, y, w, h, color)` for marks inside a cell.
+- `glyphpad/brackets`: `bracketMatching` (textual, so brackets in strings and comments count until M7's trees) and `closeBrackets` (auto-close, type-over, wrapping selections, at every cursor; Backspace in an empty pair deletes both through an `inputHooks.beforeinput` hook, and `brackets.deleteBracketPair` is registered).
+- `glyphpad/search`: `search()` with the panel, match highlighting, `search.*` commands and the `searchPanelOpen` / `searchInputFocus` keys. Matches don't span lines. Regex replacements expand `$1`. The panel binds no keys; the demo binds Enter, Shift+Enter, Escape, F3 and the option toggles to the context keys.
+- `glyphpad/basic-setup`: `basicSetup` (line numbers, history, all of the above, whitespace in selections) and `minimalSetup`. Comment toggle and auto-indent are core commands already; folding and the read-only toggle are not built.
 
 ### 8.10 GPU render passes
 Plugins can add custom-shader render passes and post-processing. This is specified in §7.5, because it is part of the renderer's frame graph. Built in Revision 10, ahead of M6.
@@ -1154,6 +1161,7 @@ Each milestone ends with a demo page and green CI gates. The riskiest unknowns, 
   - **Tests:** unit tests in `packages/core/test/extension-api.test.ts`; browser tests `extensionGoldens` (goldens at DPR 1 and 2), `pluginLifecycle`, `domAndInputHandlers`, `passExtras` and `zeroAllocExtensions`. `zeroAllocBlur` runs with a larger GPU allowance, because SwiftShader keeps the blur over 2 ms, and optimizes only after the first per-pass GPU timing has landed.
   - **Sizes:** core 56.76 KB of 58 KB, `glyphpad/gpu` 5.99 KB of 6 KB, `glyphpad/gutter` 230 B of 1 KB (§18).
   - **Deferred:** widget, replace and block decorations (M8), tooltips and panels (M6b), the overview ruler, and the rest of the M6b and M6c items above.
+- **Status (M6b): built, Chromium only.** The built-ins listed in §8.9, tooltips and panels (§8.6), and `basicSetup`, which the demo now uses. Tests: `packages/core/test/builtins.test.ts` and `search.test.ts`; browser tests `builtinGoldens` (goldens at DPR 1 and 2), `closeBracketsTyping`, `searchPanel`, `hoverTooltips`, `zeroAllocBuiltins`, and search and auto-close checks in `demoKeymap`. Sizes with the core external: active line 246 B, brackets 1.5 KB, occurrences 672 B, indent guides 517 B, whitespace 571 B, panel 0.7 KB, tooltip 1.3 KB, search 4 KB, `basicSetup` 6.3 KB; the core is unchanged at 56.8 KB. Deferred: folding and its gutter (with M7 trees and M8 replace decorations), the diff gutter, the overview ruler, and the read-only toggle.
 
 **M7 — Syntax highlighting and font styles**
 - Highlighter interface, themes, bold/italic/bold-italic atlas styles with overhang handling, Lezer adapter (incremental, time-sliced, `syntaxTree` for plugins), syntax-aware commands (`expandSelection`, folding, smart indent), and the TextMate worker adapter.

@@ -101,6 +101,38 @@
       "limit": "1 KB"
     },
     {
+      "name": "glyphpad/panel",
+      "path": "packages/core/dist/panel.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
+      "name": "glyphpad/tooltip",
+      "path": "packages/core/dist/tooltip.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "2 KB"
+    },
+    {
+      "name": "glyphpad/search",
+      "path": "packages/core/dist/search.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "5 KB"
+    },
+    {
+      "name": "glyphpad/basic-setup",
+      "path": "packages/core/dist/basic-setup.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "8 KB"
+    },
+    {
       "name": "@glyphpad/keys",
       "path": "packages/keys/dist/index.js",
       "limit": "6 KB"

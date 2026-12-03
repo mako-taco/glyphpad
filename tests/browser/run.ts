@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -1075,6 +1075,29 @@ const tests: Record<string, () => Promise<void>> = {
     await kb.press('Control+m');
     await kb.press('Tab');
     check(!(await ev<boolean>('return view.hasFocus;')), 'Tab with tabFocusMode did not move focus');
+    await kb.press('Control+m');
+
+    // Search (basicSetup): Ctrl+F seeds the panel from the selection, Enter and Shift+Enter in its
+    // input move through matches, Escape closes it and gives focus back.
+    await reset('ab x ab y ab');
+    await kb.press('Shift+ArrowRight');
+    await kb.press('Shift+ArrowRight');
+    await kb.press('Control+f');
+    // The panel mounts with the next frame and focuses its input.
+    await page.waitForSelector('.glyphpad-search input[name=search]:focus', { timeout: 2000 });
+    const sel = () => ev<number[]>('const s = view.state.selection; return [s.from(s.main), s.to(s.main)];');
+    await kb.press('Enter');
+    check(JSON.stringify(await sel()) === '[5,7]', `Enter in the search input selected ${JSON.stringify(await sel())}`);
+    await kb.press('Enter');
+    await kb.press('Shift+Enter');
+    check(JSON.stringify(await sel()) === '[5,7]', `Shift+Enter selected ${JSON.stringify(await sel())}`);
+    await kb.press('Escape');
+    await page.waitForSelector('.glyphpad-search', { state: 'detached', timeout: 2000 });
+    check(await ev<boolean>('return view.hasFocus;'), 'closing the search panel did not refocus the editor');
+    // Auto-closed brackets (closeBrackets) and typing over them.
+    await reset('');
+    await kb.type('f(x)');
+    check((await text()) === 'f(x)', `closeBrackets typing: ${JSON.stringify(await text())}`);
 
     check(errors.length === 0, errors.join('\n'));
     await context.close();
@@ -1431,6 +1454,65 @@ const tests: Record<string, () => Promise<void>> = {
     await ctx.page.keyboard.press('Backspace');
     await t(ctx, 'settle');
     check((await t(ctx, 'text', v)) === 'f(x) ', `Backspace in a pair left ${JSON.stringify(await t(ctx, 'text', v))}`);
+    check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async searchPanel() {
+    // §8.9 search: the panel opens above the text and takes focus, its input drives the query and
+    // the match count, commands move through matches, and closing gives focus back to the editor.
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'alpha beta\nalpha gamma\nbeta alpha', width: 520, height: 200, ext: ['sink', 'lines', 'search'] });
+    await t(ctx, 'focus', v);
+    const before = await t(ctx, 'layout', v);
+    check(await t(ctx, 'exec', v, 'search.openPanel'), 'search.openPanel failed');
+    const panel = ctx.page.locator('.glyphpad-search');
+    check((await panel.count()) === 1, 'no search panel');
+    check(await t(ctx, 'context', v, 'searchPanelOpen'), 'searchPanelOpen is false');
+    await ctx.page.keyboard.type('alpha');
+    await t(ctx, 'settle');
+    check(await t(ctx, 'context', v, 'searchInputFocus'), 'searchInputFocus is false while typing in the panel');
+    check((await t(ctx, 'text', v)) === 'alpha beta\nalpha gamma\nbeta alpha', 'typing in the panel edited the document');
+    const count = async (): Promise<string> => (await panel.locator('span').first().textContent()) ?? '';
+    check((await count()) === '3 found', `count ${JSON.stringify(await count())}`);
+    await t(ctx, 'exec', v, 'search.findNext');
+    check(JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[0,5]]', `findNext selected ${JSON.stringify((await t(ctx, 'sel', v)).ranges)}`);
+    check((await count()) === '1 of 3', `count ${JSON.stringify(await count())}`);
+    // The panel takes height from the canvas, not from the page (the resize observer reports it).
+    await ctx.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await t(ctx, 'settle');
+    const after = await t(ctx, 'layout', v);
+    check(after.height < before.height, `canvas height ${before.height} -> ${after.height}`);
+    await panel.locator('input[name=replace]').fill('A');
+    await panel.getByRole('button', { name: 'Replace All' }).click();
+    await t(ctx, 'settle');
+    check((await t(ctx, 'text', v)) === 'A beta\nA gamma\nbeta A', `replace all gave ${JSON.stringify(await t(ctx, 'text', v))}`);
+    check(await t(ctx, 'exec', v, 'search.closePanel'), 'search.closePanel failed');
+    check((await panel.count()) === 0, 'the panel stayed after closing');
+    check((await t(ctx, 'input', v)).focused, 'closing the panel left the editor unfocused');
+    await ctx.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await t(ctx, 'settle');
+    const back = await t(ctx, 'layout', v);
+    check(back.height === before.height, `canvas height after closing ${back.height}, want ${before.height}`);
+    check((await t(ctx, 'extLog')).errors.length === 0, `exception sink: ${JSON.stringify((await t(ctx, 'extLog')).errors)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async hoverTooltips() {
+    // §8.6: a resting pointer shows the hover tooltip under its word; leaving the editor hides it.
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: 'hello world\nsecond line', width: 400, height: 160, ext: ['sink', 'hover'] });
+    const p = await t(ctx, 'pagePos', v, 7);
+    await ctx.page.mouse.move(p.x, p.y);
+    const tip = ctx.page.locator('.glyphpad-tooltip');
+    await tip.waitFor({ timeout: 2000 });
+    check((await tip.textContent()) === 'word: world', `tooltip ${JSON.stringify(await tip.textContent())}`);
+    const box = (await tip.boundingBox())!;
+    check(box.y > p.y && box.y - p.y < 30 && Math.abs(box.x - (p.x - 2)) < 12, `tooltip at ${JSON.stringify(box)}, pointer ${JSON.stringify(p)}`);
+    await ctx.page.mouse.move(p.x, p.y + 300);
+    await tip.waitFor({ state: 'detached', timeout: 2000 });
     check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink');
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
