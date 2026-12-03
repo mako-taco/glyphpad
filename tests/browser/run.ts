@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -1397,6 +1397,61 @@ const tests: Record<string, () => Promise<void>> = {
     check(log.budget.includes('slow'), `budgetexceeded ids ${JSON.stringify(log.budget)}`);
     check(log.errors.some((e: string[]) => e[0] === 'pass:slow'), `exception sink ${JSON.stringify(log.errors)}`);
     check(ctx.errors.filter((e) => !e.includes("render pass 'slow' disabled")).length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async builtinGoldens() {
+    // §8.9: active line, bracket matching, indent guides, occurrences and whitespace, at DPR 1 and 2.
+    const doc = ['function f(a) {', '  if (a) {', '    return [a, a];', '', '  }', '\treturn a;', '}', 'let a = f(a)  '].join('\n');
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc, width: 420, height: 180, ext: ['sink', 'lines', 'builtins'] });
+      // One cursor right after `[`: the bracket pair and every `a` are highlighted, and its line is active.
+      await t(ctx, 'setSel', v, [[doc.indexOf('[') + 1]]);
+      const err = await golden(ctx, `builtins-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      check((await t(ctx, 'extLog')).errors.length === 0, `exception sink: ${JSON.stringify((await t(ctx, 'extLog')).errors)}`);
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async closeBracketsTyping() {
+    // §8.9: auto-close, type-over and Backspace inside a pair, through real key input.
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc: '', ext: ['sink', 'closeBrackets'] });
+    await t(ctx, 'focus', v);
+    await ctx.page.keyboard.type('f(x');
+    await t(ctx, 'settle');
+    check((await t(ctx, 'text', v)) === 'f(x)', `auto-close typed ${JSON.stringify(await t(ctx, 'text', v))}`);
+    await ctx.page.keyboard.type(')');
+    await t(ctx, 'settle');
+    check((await t(ctx, 'text', v)) === 'f(x)' && JSON.stringify((await t(ctx, 'sel', v)).ranges) === '[[4,4]]', 'type-over');
+    await ctx.page.keyboard.type(' [');
+    await ctx.page.keyboard.press('Backspace');
+    await t(ctx, 'settle');
+    check((await t(ctx, 'text', v)) === 'f(x) ', `Backspace in a pair left ${JSON.stringify(await t(ctx, 'text', v))}`);
+    check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async zeroAllocBuiltins() {
+    // MEM-2 for the built-ins that draw: scrolling with all of them on, a cursor in a word and a bracket.
+    const ctx = await open(1);
+    await t(ctx, 'setClock', false);
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, spy: false, ext: ['lines', 'builtins'] });
+    await t(ctx, 'focus', v);
+    await t(ctx, 'setSel', v, [[100], [40_000]]);
+    const cdp: CDPSession = await ctx.context.newCDPSession(ctx.page);
+    await t(ctx, 'scrollLoop', v, 1500, 37);
+    await t(ctx, 'optimizeAll', v);
+    await t(ctx, 'scrollLoop', v, 300, 37);
+    const bundles = ['index', 'gutter', 'active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace'].map((n) => `/packages/core/dist/${n}.bench.js`);
+    const best = await sampleAllocations(cdp, ctx, v, bundles);
+    await t(ctx, 'setClock', true);
+    check(best < ALLOC_BUDGET, `scrolling with the built-ins allocated ${best} B in the bundles in the best window`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },
 

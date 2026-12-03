@@ -145,6 +145,11 @@ export interface LayerSink {
   range(from: number, to: number, color: number): void;
   /** A rectangle in device px. */
   rect(x: number, y: number, w: number, h: number, color: number): void;
+  /**
+   * A `w` × `h` rectangle (device px, integers) at offset (`x`, `y`) from the top-left corner of cell
+   * `col` of `line`; for guides, whitespace marks and other cell-sized glyphs. Skipped off screen.
+   */
+  box(line: number, col: number, x: number, y: number, w: number, h: number, color: number): void;
 }
 
 /**
