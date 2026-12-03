@@ -44,7 +44,7 @@
     {
       "name": "glyphpad (core, production)",
       "path": "packages/core/dist/index.js",
-      "limit": "58.5 KB"
+      "limit": "58 KB"
     },
     {
       "name": "glyphpad/gpu",

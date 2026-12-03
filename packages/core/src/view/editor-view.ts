@@ -296,10 +296,9 @@ export class EditorView implements FrameClient, IdleTask {
   private _animMs = SMOOTH_MS;
   /** The scroll position was cut to (_fromTop, _fromLeft) since the last frame: that isn't motion. */
   private _cut = false;
-  /** An animated jump's progress, 0–1, or -1: its thumbs glide from (_jumpTop, _jumpLeft) to the target. */
+  /** An animated jump's progress, 0–1, or -1: its vertical thumb glides from _jumpTop to the target. */
   private _jumpE = -1;
   private _jumpTop = 0;
-  private _jumpLeft = 0;
   private _fromTop = 0;
   private _fromLeft = 0;
   private _toTop = 0;
@@ -750,7 +749,7 @@ export class EditorView implements FrameClient, IdleTask {
   /**
    * Moves the scroll position (device px) for scrollTo and scrollIntoView. A jump of more than a line
    * (cmd+up/down, page keys, go-to-line) cuts to within JUMP_TAIL of the text area from the target
-   * and eases the rest over JUMP_MS, with the scrollbar thumbs gliding the whole way; the cut isn't
+   * and eases the rest over JUMP_MS, with the vertical thumb gliding the whole way; the cut isn't
    * counted as motion, so passes such as motion blur follow only the eased end. With reduced motion
    * it cuts to the target and reports no motion. A line or less moves directly, as before.
    */
@@ -759,17 +758,17 @@ export class EditorView implements FrameClient, IdleTask {
     left = this._clampLeft(left);
     const lh = this.metrics.lineH;
     this._animating = false;
-    if (Math.abs(top - this._top) > lh || Math.abs(left - this._left) > lh) {
+    const farY = Math.abs(top - this._top) > lh;
+    if (farY || Math.abs(left - this._left) > lh) {
       this._animating = !this._reducedMotion;
       // Only one axis eases, vertical when it moves far, so the blur runs along it and not
       // diagonally; the other axis cuts.
       const tail = this._animating ? JUMP_TAIL : 0;
       const ty = this.surface.textH * tail;
-      const tx = Math.abs(top - this._top) > lh ? 0 : this.surface.textW * tail;
+      const tx = farY ? 0 : this.surface.textW * tail;
       this._toTop = top;
       this._toLeft = left;
       this._jumpTop = this._top;
-      this._jumpLeft = this._left;
       top = this._fromTop = Math.min(top + ty, Math.max(top - ty, this._top));
       left = this._fromLeft = Math.min(left + tx, Math.max(left - tx, this._left));
       this._cut = true;
@@ -1161,7 +1160,7 @@ export class EditorView implements FrameClient, IdleTask {
     const s = this.surface;
     const sb = Math.round(this._sbCss * this.metrics.dpr);
     const minThumb = this._minThumbCss * this.metrics.dpr;
-    // During an animated jump the thumbs glide the whole way while the text cuts and eases its end.
+    // During an animated jump the vertical thumb glides the whole way while the text cuts and eases its end.
     const e = this._jumpE;
     if (axis === DRAG_V) {
       const track = s.height - (this._maxLeft() > 0 ? sb : 0);
@@ -1169,7 +1168,7 @@ export class EditorView implements FrameClient, IdleTask {
       return track;
     }
     const track = s.width - (this._maxTop() > 0 ? sb : 0);
-    thumbGeometry(track, s.textW, this._contentW(), e < 0 ? this._left : this._jumpLeft + (this._toLeft - this._jumpLeft) * e, minThumb);
+    thumbGeometry(track, s.textW, this._contentW(), this._left, minThumb);
     return track;
   }
 
