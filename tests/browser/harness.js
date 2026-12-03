@@ -8,7 +8,8 @@ import { bracketMatching, closeBrackets } from '../../packages/core/dist/bracket
 import { indentGuides } from '../../packages/core/dist/indent-guides.bench.js';
 import { highlightOccurrences } from '../../packages/core/dist/occurrences.bench.js';
 import { highlightWhitespace } from '../../packages/core/dist/whitespace.bench.js';
-import { search } from '../../packages/core/dist/search.bench.js';
+import { search, SearchQuery, setSearchQuery } from '../../packages/core/dist/search.bench.js';
+import { announcements } from '../../packages/core/dist/announce.bench.js';
 import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
@@ -20,7 +21,7 @@ import { parser as jsParser } from '@lezer/javascript';
 
 const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
-const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace', 'panel', 'search', 'tooltip'].map((n) => `/packages/core/dist/${n}.bench.js`);
+const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace', 'panel', 'search', 'tooltip', 'announce'].map((n) => `/packages/core/dist/${n}.bench.js`);
 const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/core/dist/gutter.bench.js', ...BUILTIN_BUNDLES, '/packages/motion-blur/dist/index.bench.js'];
 const { Decoration, decorations, domEventHandlers, exceptionSink, gutter, inputHandler, mouseSelectionStyle, renderLayer, SelectionSet, StateField, updateListener, ViewPlugin } = core;
 
@@ -131,6 +132,7 @@ const EXT = {
   builtins: () => [highlightActiveLine(), bracketMatching(), indentGuides(), highlightOccurrences(), highlightWhitespace()],
   closeBrackets: () => closeBrackets(),
   search: () => search(),
+  announce: () => announcements,
   /** A hover tooltip naming the word under the pointer. */
   hover: () =>
     hoverTooltip(
@@ -334,7 +336,7 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false }) {
     await fontReady;
     if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
     const parent = box(width, height, left, top);
@@ -360,7 +362,7 @@ const api = {
       gpu,
       gpuOptions,
       font: { family: `"${FAMILY}"`, size },
-      wheel: { smooth },
+      wheel: { smooth, zoom: wheelZoom },
       theme,
       mouse,
       gpuPasses,
@@ -614,6 +616,24 @@ const api = {
     for (const [a, h] of ranges) b.add(a, h ?? a);
     views[i].dispatch({ selection: b.finish(main ?? ranges.length - 1) });
     return settle();
+  },
+  lineHeight(i) {
+    return views[i].lineHeight;
+  },
+  searchFor(i, text) {
+    views[i].dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: text })) });
+    return settle();
+  },
+  /** Dispatches a Ctrl-wheel event on view `i`; true when the view prevented it. */
+  ctrlWheel(i, deltaY) {
+    const e = new WheelEvent('wheel', { deltaY, ctrlKey: true, bubbles: true, cancelable: true });
+    views[i].dom.dispatchEvent(e);
+    settle();
+    return e.defaultPrevented;
+  },
+  zoomInfo(i) {
+    const v = views[i];
+    return { size: v.fontSize, lineH: v.metrics.lineH, topLine: v.surface.topLine };
   },
   exec(i, id, args) {
     const r = views[i].exec(id, args);

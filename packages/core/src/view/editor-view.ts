@@ -47,7 +47,7 @@ import { type FontOptions, type GridMetrics, measureFont } from './metrics.js';
 import { type ContextMenuInfo, MouseController, type MouseOptions } from './mouse.js';
 import { easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './scroll.js';
 import { StatsOverlay } from './stats-overlay.js';
-import { lightTheme, type ResolvedTheme, resolveTheme, type Theme } from './theme.js';
+import { lightTheme, type ResolvedTheme, resolveTheme, systemColors, type Theme } from './theme.js';
 import { ViewCommandRegistry } from './view-commands.js';
 import {
   Decoration,
@@ -91,6 +91,8 @@ export interface ScrollbarOptions {
 export interface WheelOptions {
   /** Smooth scrolling for notched wheels. Default true; off when the user prefers reduced motion. */
   smooth?: boolean;
+  /** Ctrl/Cmd-wheel and trackpad pinch change the font size (zoom). Default false. */
+  zoom?: boolean;
 }
 
 export interface EditorViewConfig {
@@ -117,6 +119,8 @@ export interface EditorViewConfig {
   paddingLeft?: number;
   /** Show the stats overlay (development aid). */
   statsOverlay?: boolean;
+  /** Accessible name of the editor (the input element's `aria-label`). Default 'Editor content'. */
+  ariaLabel?: string;
   /** Caret blink half-period in ms; 0 keeps the caret on. Default 530, and 0 with reduced motion. */
   caretBlink?: number;
   /**
@@ -218,8 +222,14 @@ export class EditorView implements FrameClient, IdleTask {
 
   private _theme: ResolvedTheme;
   private _themeSpec: Theme;
+  /** The theme in effect: `_themeSpec`, or the system colors under forced colors. */
+  private _themeShown: Theme;
+  private readonly _forced: MediaQueryList | null;
   private readonly _palette = new Uint32Array(7);
   private readonly _font: FontOptions;
+  private readonly _baseSize: number;
+  private readonly _wheelZoom: boolean;
+  private _zoomAcc = 0;
   private readonly _ownsDevice: boolean;
   private readonly _overscan: number;
   private readonly _padCss: number;
@@ -399,9 +409,12 @@ export class EditorView implements FrameClient, IdleTask {
     };
     this.scheduler = FrameScheduler.of(globalThis.document);
     this._font = { ...config.font };
-    this._themeSpec = { ...lightTheme, ...config.theme };
+    this._baseSize = config.font?.size ?? 14;
+    this._wheelZoom = config.wheel?.zoom === true;
+    this._themeSpec = this._themeShown = { ...lightTheme, ...config.theme };
     this._theme = resolveTheme(this._themeSpec);
     this._fillPalette();
+    this._forced = typeof matchMedia === 'function' ? matchMedia('(forced-colors: active)') : null;
     this._overscan = config.overscan ?? 4;
     this._padCss = config.paddingLeft ?? 4;
     this._sbCss = config.scrollbars?.size ?? 12;
@@ -442,6 +455,7 @@ export class EditorView implements FrameClient, IdleTask {
     if (!config.parent) dom.remove();
 
     this._input = new InputController(this);
+    if (config.ariaLabel) this._input.textarea.setAttribute('aria-label', config.ariaLabel);
     dom.appendChild(this._input.textarea);
     this._input.attach((target, type, fn) => this._listen(target, type, fn));
     this._addScrollbarLayer();
@@ -467,6 +481,9 @@ export class EditorView implements FrameClient, IdleTask {
       this._cleanup.push(() => io.disconnect());
     }
     this._watchDpr();
+    const forced = this._forced;
+    if (forced && typeof forced.addEventListener === 'function') this._listen(forced, 'change', () => this._applyTheme());
+    if (forced?.matches) this._applyTheme();
     if (motion && typeof motion.addEventListener === 'function') {
       this._listen(motion, 'change', () => {
         this._reducedMotion = motion.matches;
@@ -817,13 +834,20 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** The theme colors (CSS hex), for DOM that plugins draw (panels, tooltips). */
   get theme(): Readonly<Theme> {
-    return this._themeSpec;
+    return this._themeShown;
   }
 
   /** Changes the theme colors. */
   setTheme(theme: Partial<Theme>): void {
     this._themeSpec = { ...lightTheme, ...theme };
-    this._theme = resolveTheme(this._themeSpec);
+    this._applyTheme();
+  }
+
+  /** @cold The theme, or the system colors while `forced-colors` is active (§15). */
+  private _applyTheme(): void {
+    const forced = this._forced?.matches === true;
+    this._themeShown = forced ? { ...this._themeSpec, ...systemColors(this.dom) } : this._themeSpec;
+    this._theme = resolveTheme(this._themeShown);
     this._gutterLines = -1;
     for (const f of this._listeners.theme) f(this);
     this._fillPalette();
@@ -945,7 +969,18 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** @cold */
   private _onWheel(e: WheelEvent): void {
-    if (e.ctrlKey) return;
+    if (e.ctrlKey) {
+      if (!this._wheelZoom) return;
+      e.preventDefault();
+      // Pinch sends small deltas: zoom one step per 50 px; a notched wheel steps per notch.
+      this._zoomAcc += e.deltaMode === 0 ? e.deltaY : e.deltaY * 50;
+      const steps = (this._zoomAcc / 50) | 0;
+      if (steps !== 0) {
+        this._zoomAcc -= steps * 50;
+        this.setFontSize(this.fontSize - steps);
+      }
+      return;
+    }
     if (this._wheel(e.deltaX, e.deltaY, e.deltaMode, e.shiftKey, e.timeStamp)) e.preventDefault();
   }
 
@@ -1105,6 +1140,24 @@ export class EditorView implements FrameClient, IdleTask {
     mq = matchMedia(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
     mq.addEventListener('change', onChange);
     this._cleanup.push(() => mq?.removeEventListener('change', onChange));
+  }
+
+  /** Font size in CSS px. */
+  get fontSize(): number {
+    return this._font.size ?? 14;
+  }
+
+  /** @cold Changes the font size (zoom), clamped to 6–72 px; the scroll position keeps its line. */
+  setFontSize(size: number): void {
+    const next = Math.max(6, Math.min(72, Math.round(size)));
+    if (next === this.fontSize) return;
+    this._font.size = next;
+    this._remeasure();
+  }
+
+  /** @cold The font size the view was created with (`zoomReset`). */
+  get baseFontSize(): number {
+    return this._baseSize;
   }
 
   /** @cold Re-measures the font (web font loaded, DPR change); switches atlas when metrics changed. */

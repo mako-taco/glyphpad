@@ -101,6 +101,12 @@
       "bench": "./dist/themes/light.bench.js",
       "development": "./dist/themes/light.dev.js",
       "default": "./dist/themes/light.js"
+    },
+    "./announce": {
+      "types": "./dist/types/announce.d.ts",
+      "bench": "./dist/announce.bench.js",
+      "development": "./dist/announce.dev.js",
+      "default": "./dist/announce.js"
     }
   },
   "files": [
@@ -124,7 +130,8 @@
     "highlight",
     "lang-lezer",
     "themes/dark",
-    "themes/light"
+    "themes/light",
+    "announce"
   ],
   "peerDependencies": {
     "@lezer/common": "^1.2.0",

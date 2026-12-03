@@ -120,6 +120,11 @@ export const vscodeKeymap: readonly Binding[] = [
   b({ mac: 'alt+cmd+r', default: 'alt+r' }, 'search.toggleRegexp', 'searchPanelOpen'),
   b({ mac: 'alt+cmd+l', default: 'alt+l' }, 'search.toggleInSelection', 'searchPanelOpen'),
 
+  // Zoom (font size)
+  b('mod+=', 'editor.zoomIn'),
+  b('mod+-', 'editor.zoomOut'),
+  b('mod+0', 'editor.zoomReset'),
+
   // Demo shell
   b('mod+shift+p', 'demo.showCommands'),
   b('f1', 'demo.showCommands'),

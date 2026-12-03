@@ -80,3 +80,34 @@ export function resolveTheme(t: Theme): ResolvedTheme {
     gamma: lum > 128 ? 0.85 : 1,
   };
 }
+
+/**
+ * @cold The system colors of `forced-colors: active` (Windows High Contrast) as a theme, read from
+ * an element under `host` because WebGL can't draw CSS system color keywords.
+ */
+export function systemColors(host: HTMLElement): Partial<Theme> {
+  const probe = document.createElement('span');
+  host.appendChild(probe);
+  const hex = (keyword: string): string => {
+    probe.style.color = keyword;
+    const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(probe).color);
+    return m ? `#${[m[1], m[2], m[3]].map((v) => Number(v).toString(16).padStart(2, '0')).join('')}` : '#000000';
+  };
+  const canvas = hex('Canvas');
+  const text = hex('CanvasText');
+  const highlight = hex('Highlight');
+  const gray = hex('GrayText');
+  probe.remove();
+  return {
+    background: canvas,
+    foreground: text,
+    invisible: text,
+    scrollbarThumb: gray,
+    scrollbarThumbActive: text,
+    selection: highlight,
+    selectionInactive: gray,
+    caret: text,
+    composition: text,
+    gutter: gray,
+  };
+}
