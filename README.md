@@ -39,6 +39,7 @@ pnpm spike:soa       # chunked line table at 10M lines, RangeSet mapping, 10k-cu
 pnpm spike:d16       # skeleton frame loop: per-stage timings, per-frame counters, steady-state allocation
 pnpm spike:m1b       # per-keystroke time and allocation of history and commands on a 1M-line doc
 pnpm spike:browser   # WebGL2 smoke, atlas vs DOM text (PNG comparisons), scroll limits, CDP IME
+pnpm spike:compete   # glyphpad vs CodeMirror 6, Monaco and Ace on 1 MB and 10 MB highlighted JS (spikes/compete/RESULTS.md)
 ```
 
 `spike:d16` takes `NO_STAGE_TIMERS=1` to measure allocation without the timers' own boxing. `spike:browser` uses `/usr/local/bin/google-chrome` when present, otherwise Playwright's Chromium (`npx playwright install chromium`).
