@@ -37,6 +37,16 @@ export default defineConfig({
         test: { name: 'motion-blur', include: ['packages/motion-blur/test/**/*.test.ts'] },
       },
       {
+        define: { __DEV__: 'true', __BENCH__: 'false' },
+        resolve: {
+          alias: [
+            { find: /^glyphpad\/tooltip$/, replacement: fileURLToPath(new URL('./packages/core/src/tooltip.ts', import.meta.url)) },
+            { find: /^glyphpad$/, replacement: fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)) },
+          ],
+        },
+        test: { name: 'lsp', include: ['packages/lsp/test/**/*.test.ts'] },
+      },
+      {
         test: { name: 'lint-rules', include: ['tools/**/test/**/*.test.js'] },
       },
       {
