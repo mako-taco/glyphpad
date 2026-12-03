@@ -110,6 +110,9 @@ export const boxSelectRight: StateCommand;
 // @public (undocumented)
 export const boxSelectUp: StateCommand;
 
+// @public
+export const bracketMatcher: Facet<(state: EditorState, pos: number) => number | null, readonly ((state: EditorState, pos: number) => number | null)[]>;
+
 // @public (undocumented)
 export class BufferPool {
     constructor(options?: BufferPoolOptions);
@@ -1157,6 +1160,9 @@ export class FrameStats {
 // @public
 export function getCommand(state: EditorState, id: string): CommandInfo | undefined;
 
+// @public
+export function getIndentation(state: EditorState, pos: number, empty?: boolean): number | null;
+
 // @public (undocumented)
 export interface GLSpy {
     readonly calls: Record<string, number>;
@@ -1390,6 +1396,12 @@ export const indentMore: StateCommand;
 
 // @public
 export const indentOrInsertTab: StateCommand;
+
+// @public
+export const indentService: Facet<(state: EditorState, pos: number, empty: boolean) => number | null, readonly ((state: EditorState, pos: number, empty: boolean) => number | null)[]>;
+
+// @public
+export function indentString(state: EditorState, col: number): string;
 
 // @public
 export const INFO_CELLS = 3;
