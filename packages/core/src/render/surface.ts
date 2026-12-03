@@ -36,6 +36,8 @@ export class Surface {
   /** Text area in device px. */
   textX = 0;
   textY = 0;
+  /** Gutter text origin in device px; the gutter area is `[0, textX)`, empty when `gutterX < 0`. */
+  gutterX = -1;
   textW = 1;
   textH = 1;
   /** FrameInfo uniforms: first line and column at the text origin, and the sub-cell scroll. */

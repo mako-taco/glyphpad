@@ -41,7 +41,7 @@ export {
   type Slot,
   type StateFieldConfig,
 } from './state/extension.js';
-export { EditorState, Transaction, type EditorStateConfig, type TransactionSpec } from './state/transaction.js';
+export { EditorState, Transaction, type EditorStateConfig, type TransactionFilterResult, type TransactionSpec } from './state/transaction.js';
 
 // Commands (headless)
 export { commands, type AnyStateCommand, type CommandCategory, type CommandInfo, type CommandTarget, type StateCommand } from './commands/command.js';
@@ -146,6 +146,32 @@ export { viewCommands, ViewCommandRegistry, type CommandChangeListener, type Scr
 export { DEFAULT_FAMILY, measureFont, type FontOptions, type GridMetrics } from './view/metrics.js';
 export { DOM_DELTA_LINE, DOM_DELTA_PAGE, DOM_DELTA_PIXEL, easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './view/scroll.js';
 export { darkTheme, lightTheme, type Theme } from './view/theme.js';
+
+// Extension API (plan §8.2–§8.7)
+export {
+  Decoration,
+  decorations,
+  domEventHandlers,
+  exceptionSink,
+  gutter,
+  gutters,
+  inputHandler,
+  logException,
+  mouseSelectionStyle,
+  renderLayer,
+  styles,
+  updateListener,
+  ViewPlugin,
+  ViewUpdate,
+  type DomEventHandler,
+  type DomEventHandlers,
+  type GutterSpec,
+  type LayerSink,
+  type MouseSelectionStyle,
+  type PluginSpec,
+  type PluginValue,
+  type RenderLayer,
+} from './view/plugin.js';
 
 // Benchmark hooks (benchmark plan §4.6): null outside __BENCH__ builds
 export { bench, type BenchHooks } from './bench.js';

@@ -30,7 +30,12 @@ export interface TransactionSpec {
   readonly scrollIntoView?: boolean;
   /** Timestamp in ms (history grouping). Defaults to `Date.now()`; views pass their frame clock. */
   readonly time?: number;
+  /** `false` skips the transaction filters (§8.7). */
+  readonly filter?: boolean;
 }
+
+/** What a transaction filter returns: the transaction, a replacement, or null to cancel it. */
+export type TransactionFilterResult = Transaction | TransactionSpec | null;
 
 export class Transaction {
   /** userEvent annotation: 'input.type', 'delete.backward', 'paste', 'select.pointer', 'command.<id>', … */
@@ -122,6 +127,16 @@ export class EditorState {
   static readonly readOnly = Facet.define<boolean, boolean>({ combine: firstOr(false), name: 'readOnly' });
   /** Extra characters that count as word characters, beyond letters, digits and `_`. */
   static readonly wordChars = Facet.define<string, string>({ combine: (v) => v.join(''), name: 'wordChars' });
+  /**
+   * Veto or rewrite transactions (§8.7), highest precedence first. A filter returns the transaction
+   * unchanged, a replacement (a spec is created on the start state, unfiltered), or null to cancel
+   * it: the result keeps the document and selection and carries no effects.
+   */
+  static readonly transactionFilter = Facet.define<(tr: Transaction) => TransactionFilterResult>({ name: 'transactionFilter' });
+  /** Adds effects or annotations to transactions after the filters ran (§8.7). */
+  static readonly transactionExtender = Facet.define<(tr: Transaction) => Pick<TransactionSpec, 'effects' | 'annotations'> | null>({
+    name: 'transactionExtender',
+  });
 
   /** @internal */
   readonly _values: unknown[];
@@ -239,7 +254,41 @@ export class EditorState {
       : [];
     if (spec.userEvent) annotations.push(Transaction.userEvent.of(spec.userEvent));
     const time = spec.time ?? Date.now();
-    return new Transaction(this, changes, selection, effects, annotations, !!spec.scrollIntoView, explicit !== null, time);
+    const tr = new Transaction(this, changes, selection, effects, annotations, !!spec.scrollIntoView, explicit !== null, time);
+    return spec.filter === false ? tr : this._filter(tr);
+  }
+
+  /** @cold Runs the transaction filters and extenders (§8.7). */
+  private _filter(tr: Transaction): Transaction {
+    const filters = this.facet(EditorState.transactionFilter);
+    for (let i = 0; i < filters.length; i++) {
+      const r = filters[i]!(tr);
+      if (r === tr) continue;
+      tr =
+        r === null
+          ? new Transaction(this, ChangeSet.empty(this.doc.length), this.selection, [], tr.annotations, false, false, tr.time)
+          : r instanceof Transaction
+            ? r
+            : this.update({ time: tr.time, ...r, filter: false });
+    }
+    const extenders = this.facet(EditorState.transactionExtender);
+    for (let i = 0; i < extenders.length; i++) {
+      const x = extenders[i]!(tr);
+      if (x === null) continue;
+      const e = x.effects ?? [];
+      const a = x.annotations ?? [];
+      tr = new Transaction(
+        this,
+        tr.changes,
+        tr.selection,
+        tr.effects.concat(e as readonly StateEffect<unknown>[]),
+        tr.annotations.concat(a as readonly Annotation<unknown>[]),
+        tr.scrollIntoView,
+        tr.selectionSet,
+        tr.time,
+      );
+    }
+    return tr;
   }
 
   /** @internal */

@@ -193,6 +193,7 @@ export type Extension =
   | FieldInit<any>
   | CompartmentInstance
   | PrecExtension
+  | { readonly extension: Extension }
   | readonly Extension[];
 
 // Slot kinds in a configuration.
@@ -308,6 +309,8 @@ function flatten(
       if (e.field.provide) visit(e.field.provide(e.field), prec);
     } else if (e instanceof FacetProvider) {
       buckets[prec]!.push(e);
+    } else if (typeof e === 'object' && e !== null && 'extension' in e) {
+      visit(e.extension, prec);
     } else {
       throw new RangeError(
         e instanceof Facet
