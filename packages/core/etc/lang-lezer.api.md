@@ -18,7 +18,7 @@ export function ensureSyntaxTree(state: EditorState, upto: number, timeout?: num
 export const expandSelection: StateCommand;
 
 // @public
-export const IDLE_PARSE_AHEAD = 1000000;
+export const IDLE_PARSE_AHEAD = 262144;
 
 // @public
 export const language: Facet<LezerLanguage, readonly LezerLanguage[]>;
@@ -96,6 +96,9 @@ export function syntaxTree(state: EditorState): Tree;
 export const tagScopes: readonly (readonly [Tag, string])[];
 
 export { Tree }
+
+// @public
+export const TYPING_PAUSE_MS = 300;
 
 // (No @packageDocumentation comment for this package)
 
