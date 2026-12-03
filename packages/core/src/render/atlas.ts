@@ -26,6 +26,7 @@ const TABLE_WIDTH = 1024;
 const MONO_PAGE = 2048;
 const COLOR_PAGE = 1024;
 
+
 export interface AtlasFont {
   /** CSS font stack. */
   readonly family: string;
@@ -97,7 +98,7 @@ export class GlyphAtlas {
   /** Printable ASCII by style * 128 + code point. */
   private readonly _ascii = new Int32Array(512).fill(-1);
   /** CSS font strings by style. */
-  private readonly _fonts: readonly string[];
+  protected readonly _fonts: readonly string[];
   private readonly _byCp = new Map<number, number>();
   private readonly _byHash = new Map<number, number>();
 
@@ -107,7 +108,11 @@ export class GlyphAtlas {
   private _qTail = 0;
 
   /** RGBA16UI mirror of the glyph table; rows [dirtyFrom, dirtyTo) of glyph indices need upload. */
-  private _table = new Uint16Array(TABLE_WIDTH * 4);
+  /**
+   * The glyph table, four Uint16 per glyph: atlas x, y, page layer, and cells | flags << 8
+   * (GLYPH_COLOR), mirrored into an RGBA16UI texture. Read-only outside the atlas.
+   */
+  table = new Uint16Array(TABLE_WIDTH * 4);
   private _tableRows = 1;
   private _tableTex: WebGLTexture | null = null;
   private _tableTexRows = 0;
@@ -119,16 +124,20 @@ export class GlyphAtlas {
   private _gl: WebGL2RenderingContext | null = null;
   private _fb: WebGLFramebuffer | null = null;
 
-  constructor(key: string, font: AtlasFont, maxPages = 4) {
+  /** Top of the slot being rasterized in the canvas `_target` returned (0 in a strip). */
+  protected _oy = 0;
+
+  constructor(key: string, font: AtlasFont, maxPages = 4, pageSize = 0) {
     this.key = key;
     this.font = font;
     this.pad = Math.ceil(font.cellW / 2);
     const base = `${font.sizePx}px ${font.family}`;
     this._fonts = [base, `bold ${base}`, `italic ${base}`, `italic bold ${base}`];
     this.maxPages = maxPages;
-    this._mono = newPage(MONO_PAGE, 0x1903 /* RED */, 0x8229 /* R8 */);
-    this._color = newPage(COLOR_PAGE, 0x1908 /* RGBA */, 0x8058 /* RGBA8 */);
+    this._mono = newPage(pageSize || MONO_PAGE, 0x1903 /* RED */, 0x8229 /* R8 */);
+    this._color = newPage(pageSize || COLOR_PAGE, 0x1908 /* RGBA */, 0x8058 /* RGBA8 */);
   }
+
 
   get monoTexture(): WebGLTexture | null {
     return this._mono.tex;
@@ -140,6 +149,12 @@ export class GlyphAtlas {
 
   get tableTexture(): WebGLTexture | null {
     return this._tableTex;
+  }
+
+  /** @hot False while glyph `g` waits in the rasterization queue (its slot is still blank). */
+  isRasterized(g: number): boolean {
+    // The queue is in allocation order, so everything before its head is done.
+    return this._qHead === this._qTail || g < this._queue[this._qHead]!;
   }
 
   /** Glyphs waiting for rasterization. */
@@ -189,7 +204,7 @@ export class GlyphAtlas {
       page.strip = -1;
       page.dirtyX1 = 0;
     }
-    this._table.fill(0, 0, 4);
+    this.table.fill(0, 0, 4);
     this._dirtyFrom = 0;
     this._dirtyTo = 1;
     this.overflow = false;
@@ -287,11 +302,11 @@ export class GlyphAtlas {
     this._text[g] = text;
     page.x += slotW;
     const t = g * 4;
-    if (t + 4 > this._table.length) this._growTable();
-    this._table[t] = this._x[g]!;
-    this._table[t + 1] = this._y[g]!;
-    this._table[t + 2] = page.layer;
-    this._table[t + 3] = cells | (this._flags[g]! << 8);
+    if (t + 4 > this.table.length) this._growTable();
+    this.table[t] = this._x[g]!;
+    this.table[t + 1] = this._y[g]!;
+    this.table[t + 2] = page.layer;
+    this.table[t + 3] = cells | (this._flags[g]! << 8);
     if (g < this._dirtyFrom) this._dirtyFrom = g;
     if (g + 1 > this._dirtyTo) this._dirtyTo = g + 1;
     if (this._qTail === this._queue.length) this._growQueue();
@@ -322,53 +337,66 @@ export class GlyphAtlas {
     const color = (this._flags[g]! & GLYPH_COLOR) !== 0;
     const page = color ? this._color : this._mono;
     const f = this.font;
-    const strip = this._page[g]! * page.size + this._y[g]!;
-    if (page.strip !== strip) {
-      this._flushStrip(page);
-      if (page.canvas === null) this._makeStrip(page);
-      page.ctx!.clearRect(0, 0, page.size, f.lineH);
-      page.strip = strip;
-      page.dirtyX0 = page.size;
-      page.dirtyX1 = 0;
-    }
-    const ctx = page.ctx!;
+    const ctx = this._target(color, this._page[g]!, this._y[g]!, this._style[g]!);
+    const oy = this._oy;
     const x = this._x[g]!;
     const cells = this._cells[g]!;
     const w = cells * f.cellW;
-    ctx.clearRect(x, 0, w + 2 * this.pad, f.lineH);
+    ctx.clearRect(x, oy, w + 2 * this.pad, f.lineH);
     const info = this._info[g]!;
     if ((info & INFO_INVISIBLE) !== 0) {
-      this._placeholder(ctx, this._cp[g]!, x + this.pad, w);
+      this._placeholder(ctx, this._cp[g]!, x + this.pad, w, oy);
     } else {
-      const style = this._style[g]!;
-      if (page.font !== style) {
-        ctx.font = this._fonts[style]!;
-        page.font = style;
-      }
       // mem-allow: the glyph string is built once, when the glyph is first rasterized
       const text = this._text[g] ?? String.fromCodePoint(this._cp[g]!);
       // mem-allow: TextMetrics once per glyph, to fit fallback glyphs into their cells
       const adv = ctx.measureText(text).width;
       if (adv > w + 0.5) {
         ctx.save();
-        ctx.translate(x + this.pad, 0);
+        ctx.translate(x + this.pad, oy);
         ctx.scale(w / adv, 1);
         ctx.fillText(text, 0, f.baseline);
         ctx.restore();
       } else {
         const dx = cells === 2 ? Math.round((w - adv) / 2) : 0;
-        ctx.fillText(text, x + this.pad + dx, f.baseline);
+        ctx.fillText(text, x + this.pad + dx, oy + f.baseline);
       }
     }
+    if (page.strip < 0) return;
     if (x < page.dirtyX0) page.dirtyX0 = x;
     const x1 = x + w + 2 * this.pad;
     if (x1 > page.dirtyX1) page.dirtyX1 = x1;
   }
 
+  /**
+   * @hot The canvas a glyph at (`layer`, shelf `y`) of a page is drawn into, with its font set to
+   * `style`, and `_oy` set to the slot's top in it: the page's one-shelf strip, which is uploaded
+   * when the next glyph moves to another shelf. The Canvas2D renderer's atlas keeps whole layers.
+   */
+  protected _target(color: boolean, layer: number, y: number, style: number): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D {
+    const page = color ? this._color : this._mono;
+    const strip = layer * page.size + y;
+    if (page.strip !== strip) {
+      this._flushStrip(page);
+      if (page.canvas === null) this._makeStrip(page);
+      page.ctx!.clearRect(0, 0, page.size, this.font.lineH);
+      page.strip = strip;
+      page.dirtyX0 = page.size;
+      page.dirtyX1 = 0;
+    }
+    const ctx = page.ctx!;
+    if (page.font !== style) {
+      ctx.font = this._fonts[style]!;
+      page.font = style;
+    }
+    this._oy = 0;
+    return ctx;
+  }
+
   /** @hot Draws a hex-code box for a control or invisible character. */
-  private _placeholder(ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, cp: number, x: number, w: number): void {
+  private _placeholder(ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D, cp: number, x: number, w: number, oy: number): void {
     const f = this.font;
-    const top = Math.round((f.lineH - f.sizePx) / 2);
+    const top = oy + Math.round((f.lineH - f.sizePx) / 2);
     const h = Math.max(4, Math.round(f.sizePx));
     ctx.fillRect(x + 1, top, w - 2, 1);
     ctx.fillRect(x + 1, top + h - 1, w - 2, 1);
@@ -459,7 +487,7 @@ export class GlyphAtlas {
       const r0 = Math.floor(this._dirtyFrom / TABLE_WIDTH) | 0;
       const r1 = (Math.floor((this._dirtyTo - 1) / TABLE_WIDTH) + 1) | 0;
       gl.bindTexture(gl.TEXTURE_2D, this._tableTex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r0, TABLE_WIDTH, r1 - r0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, this._table, r0 * TABLE_WIDTH * 4);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, r0, TABLE_WIDTH, r1 - r0, gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, this.table, r0 * TABLE_WIDTH * 4);
       this._tableUploaded += (r1 - r0) * TABLE_WIDTH * 8;
       this._dirtyFrom = 0x3fffffff;
       this._dirtyTo = 0;
@@ -529,8 +557,8 @@ export class GlyphAtlas {
   private _growTable(): void {
     this._tableRows++;
     const t = new Uint16Array(this._tableRows * TABLE_WIDTH * 4);
-    t.set(this._table);
-    this._table = t;
+    t.set(this.table);
+    this.table = t;
   }
 
   /** @cold */

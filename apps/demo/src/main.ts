@@ -122,6 +122,8 @@ function mount(): void {
     theme: theme(),
     wheel: { zoom: true },
     statsOverlay: statsBox.checked,
+    // `?canvas2d` shows the Canvas2D fallback renderer (§7.4), which basicSetup provides.
+    renderer: new URLSearchParams(location.search).has('canvas2d') ? 'canvas2d' : 'auto',
   });
   shell.view = view;
   applyBlur();

@@ -17,6 +17,7 @@ import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.j
 // Syntax highlighting (M7): subpath bundles and Lezer through the page's import map.
 import { lezer } from 'glyphpad/lang-lezer';
 import { textmate, textmatePlugin } from 'glyphpad/lang-textmate';
+import { canvas2d } from 'glyphpad/canvas2d';
 import { dark as darkSyntax } from 'glyphpad/themes/dark';
 import { light as lightSyntax } from 'glyphpad/themes/light';
 import { parser as jsParser } from '@lezer/javascript';
@@ -347,8 +348,10 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false, renderer, noWebgl2 = false }) {
     await fontReady;
+    // The Canvas2D renderer has no GL context to spy on.
+    if (renderer === 'canvas2d' || noWebgl2) spy = false;
     if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
     const parent = box(width, height, left, top);
     const gpuOptions = spy ? { wrapContext: wrap() } : {};
@@ -360,12 +363,19 @@ const api = {
     }
     const compartment = new Compartment();
     effects.push(compartment);
-    const extensions = [history(), compartment.of(fx(fxSpec))];
+    const extensions = [history(), compartment.of(fx(fxSpec)), canvas2d()];
     if (hooks) extensions.push(loggingHooks(hooks));
     if (intents !== undefined) extensions.push(inputIntents.of(intents));
     const extCompartment = new Compartment();
     extCompartments.push(extCompartment);
     extensions.push(extCompartment.of(ext.map((n) => EXT[n]())));
+    // A browser without WebGL2: getContext('webgl2') returns null while the view is created.
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    if (noWebgl2) {
+      HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+        return type === 'webgl2' ? null : getContext.call(this, type, ...rest);
+      };
+    }
     const view = new EditorView({
       parent,
       doc,
@@ -377,7 +387,9 @@ const api = {
       theme,
       mouse,
       gpuPasses,
+      renderer,
     });
+    HTMLCanvasElement.prototype.getContext = getContext;
     view.on('renderpassunsupported', (v) => extLog.unsupported.push(v.passEvent));
     view.on('budgetexceeded', (v) => v.passEvent && extLog.budget.push(v.passEvent));
     view.on('contextmenu', (_v, info) => {
@@ -427,6 +439,9 @@ const api = {
       await new Promise((r) => setTimeout(r, 25));
     }
     return false;
+  },
+  rendererOf(i) {
+    return views[i].device.kind;
   },
   layout(i) {
     const s = views[i].surface;
@@ -503,6 +518,21 @@ const api = {
     return Array.from(views[i].stats.counters);
   },
   /** 600 frames of scrolling, for the allocation test: down `lines` lines and back, repeatedly. */
+  /** Like scrollLoop, timing each frame: p50 and p95 in ms. */
+  scrollTiming(i, frames, pxPerFrame) {
+    const v = views[i];
+    let dir = 1;
+    const times = [];
+    for (let f = 0; f < frames; f++) {
+      if (v.scrollTop + pxPerFrame > v.maxScrollTop || (dir < 0 && v.scrollTop - pxPerFrame < 0)) dir = -dir;
+      bench.injectWheel(v, 0, dir * pxPerFrame, 0, false, clock.time);
+      const t0 = performance.now();
+      clock.step();
+      times.push(performance.now() - t0);
+    }
+    times.sort((a, b) => a - b);
+    return { p50: times[frames >> 1], p95: times[Math.floor(frames * 0.95)] };
+  },
   scrollLoop(i, frames, pxPerFrame) {
     const v = views[i];
     let dir = 1;
