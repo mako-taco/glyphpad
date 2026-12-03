@@ -77,6 +77,30 @@
       "bench": "./dist/basic-setup.bench.js",
       "development": "./dist/basic-setup.dev.js",
       "default": "./dist/basic-setup.js"
+    },
+    "./highlight": {
+      "types": "./dist/types/highlight.d.ts",
+      "bench": "./dist/highlight.bench.js",
+      "development": "./dist/highlight.dev.js",
+      "default": "./dist/highlight.js"
+    },
+    "./lang-lezer": {
+      "types": "./dist/types/lang-lezer.d.ts",
+      "bench": "./dist/lang-lezer.bench.js",
+      "development": "./dist/lang-lezer.dev.js",
+      "default": "./dist/lang-lezer.js"
+    },
+    "./themes/dark": {
+      "types": "./dist/types/themes/dark.d.ts",
+      "bench": "./dist/themes/dark.bench.js",
+      "development": "./dist/themes/dark.dev.js",
+      "default": "./dist/themes/dark.js"
+    },
+    "./themes/light": {
+      "types": "./dist/types/themes/light.d.ts",
+      "bench": "./dist/themes/light.bench.js",
+      "development": "./dist/themes/light.dev.js",
+      "default": "./dist/themes/light.js"
     }
   },
   "files": [
@@ -96,6 +120,28 @@
     "panel",
     "tooltip",
     "search",
-    "basic-setup"
-  ]
+    "basic-setup",
+    "highlight",
+    "lang-lezer",
+    "themes/dark",
+    "themes/light"
+  ],
+  "peerDependencies": {
+    "@lezer/common": "^1.2.0",
+    "@lezer/highlight": "^1.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@lezer/common": {
+      "optional": true
+    },
+    "@lezer/highlight": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@lezer/common": "^1.5.7",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/javascript": "^1.5.7",
+    "@lezer/lr": "^1.4.13"
+  }
 }

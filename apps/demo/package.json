@@ -7,6 +7,7 @@
   "dependencies": {
     "@glyphpad/keys": "workspace:*",
     "@glyphpad/motion-blur": "workspace:*",
+    "@lezer/javascript": "^1.5.7",
     "glyphpad": "workspace:*"
   },
   "scripts": {
