@@ -15,7 +15,7 @@
     "size": "size-limit",
     "check:prod-bundle": "node scripts/check-prod-bundle.mjs",
     "keys:alloc": "node --import tsx scripts/keys-alloc.ts",
-    "ci": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:prod-bundle && pnpm keys:alloc && pnpm size",
+    "ci": "pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check:prod-bundle && pnpm keys:alloc && pnpm size && pnpm api",
     "spike:d1": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d1-text-buffer/bench.ts",
     "spike:d16": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/d16-frame-loop/bench.ts",
     "spike:soa": "pnpm build && node --expose-gc --max-old-space-size=8192 --import tsx spikes/soa-containers/bench.ts",
@@ -23,17 +23,19 @@
     "spike:browser": "tsx spikes/browser/run.ts",
     "test:browser": "pnpm build && pnpm demo:build && tsx tests/browser/run.ts",
     "demo:build": "pnpm --filter @glyphpad/demo run build",
-    "metrics:summary": "tsx apps/demo/scripts/summarize-metrics.ts"
+    "metrics:summary": "tsx apps/demo/scripts/summarize-metrics.ts",
+    "api": "node scripts/api-report.mjs"
   },
   "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@microsoft/api-extractor": "^7.60.2",
     "@size-limit/preset-small-lib": "^14.3.0",
     "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2",
     "fast-check": "^4.11.0",
     "oxlint": "^1.96.0",
-    "size-limit": "^14.3.0",
-    "@codemirror/state": "^6.7.6",
-    "esbuild": "^0.28.2",
     "playwright": "^1.65.2",
+    "size-limit": "^14.3.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

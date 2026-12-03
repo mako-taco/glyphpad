@@ -3,6 +3,7 @@ import { Compartment, EditorState, EditorView, darkTheme, lightTheme, type Exten
 import { motionBlur } from '../../../packages/motion-blur/src/index.js';
 import { longLine, manyLines, sampleDoc } from './docs.js';
 import { Shell } from './keymap/shell.js';
+import { breakpoints, trailingWhitespace, wordInfo } from './showcase.js';
 import { MetricsRecorder } from './metrics/recorder.js';
 import type { MetricsExport } from './metrics/schema.js';
 import { formatSummary } from './metrics/summary.js';
@@ -20,6 +21,11 @@ const blurStrength = $<HTMLInputElement>('blur-strength');
 const blurValue = $<HTMLOutputElement>('blur-value');
 /** The motion-blur plugin lives in a compartment of every document's state. */
 const effects = new Compartment();
+/** The plugin showcase toggles, also a compartment per state. */
+const showcase = new Compartment();
+const bpBox = $<HTMLInputElement>('bp');
+const trailingBox = $<HTMLInputElement>('trailing');
+const hoverBox = $<HTMLInputElement>('hover');
 const status = $<HTMLSpanElement>('status');
 const shell = new Shell($<HTMLSpanElement>('keys-status'));
 
@@ -34,7 +40,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [basicSetup, shell.extensions, effects.of(blurExtension())] });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [basicSetup, shell.extensions, effects.of(blurExtension()), showcase.of(showcaseExtensions())] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }
@@ -62,6 +68,14 @@ function blurExtension(): Extension {
   return strength === null ? [] : motionBlur({ strength });
 }
 
+function showcaseExtensions(): Extension {
+  return [bpBox.checked ? breakpoints() : [], trailingBox.checked ? trailingWhitespace() : [], hoverBox.checked ? wordInfo() : []];
+}
+
+function applyShowcase(): void {
+  view?.dispatch({ effects: showcase.reconfigure(showcaseExtensions()) });
+}
+
 /** Applies the toggle and slider; cached documents get it when they're shown again. */
 function applyBlur(): void {
   blurValue.textContent = Number(blurStrength.value).toFixed(2);
@@ -82,6 +96,7 @@ function mount(): void {
   });
   shell.view = view;
   applyBlur();
+  applyShowcase();
   view.focus();
   (window as unknown as { view: EditorView | null }).view = view;
 }
@@ -114,6 +129,7 @@ docSel.addEventListener('change', () => {
     shownKey = docSel.value;
     view?.setState(stateFor(docSel.value));
     applyBlur();
+    applyShowcase();
     view?.focus();
   }, 16);
 });
@@ -125,6 +141,7 @@ sizeSel.addEventListener('change', mount);
 statsBox.addEventListener('change', () => view?.setStatsOverlay(statsBox.checked));
 blurBox.addEventListener('change', applyBlur);
 blurStrength.addEventListener('input', applyBlur);
+for (const box of [bpBox, trailingBox, hoverBox]) box.addEventListener('change', applyShowcase);
 
 // --- Metrics recording (apps/demo/METRICS.md) ------------------------------------------------------
 

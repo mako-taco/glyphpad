@@ -1761,7 +1761,9 @@ export class EditorView implements FrameClient, IdleTask {
     if (prev !== state) {
       this._gutterState = state;
       const gs = this._gutters;
-      if (prev !== null) {
+      // A gutter that just joined the configuration has nothing to compare `prev` with.
+      if (prev !== null && prev.facet(gutters) !== state.facet(gutters)) rebuild = true;
+      else if (prev !== null) {
         for (let i = 0; i < gs.length && !rebuild; i++) {
           const g = gs[i]!;
           if (g.changed === undefined) continue;

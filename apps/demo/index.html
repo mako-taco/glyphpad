@@ -146,6 +146,63 @@
       #keys-status {
         font-variant-numeric: tabular-nums;
       }
+      .showcase {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .keybindings {
+        width: min(900px, calc(100vw - 24px));
+      }
+      .keybindings .kb-bar {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        border-bottom: 1px solid var(--border);
+      }
+      .keybindings .kb-bar input {
+        flex: 1;
+        border-bottom: 0;
+      }
+      .keybindings .kb-bar button {
+        margin-right: 6px;
+      }
+      .keybindings .kb-note {
+        padding: 4px 10px;
+        min-height: 1.4em;
+        opacity: 0.8;
+      }
+      .keybindings .kb-note.warn {
+        color: #cf222e;
+        opacity: 1;
+      }
+      .keybindings .kb-scroll {
+        max-height: 60vh;
+        overflow: auto;
+      }
+      .keybindings table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      .keybindings th,
+      .keybindings td {
+        text-align: left;
+        padding: 3px 10px;
+        vertical-align: baseline;
+      }
+      .keybindings th {
+        position: sticky;
+        top: 0;
+        background: var(--bar);
+      }
+      .keybindings td code {
+        display: block;
+        opacity: 0.6;
+        font-size: 11px;
+      }
+      .keybindings td kbd {
+        font: 11px ui-monospace, Menlo, monospace;
+      }
       #editor {
         position: relative;
         flex: 1;
@@ -156,7 +213,7 @@
   <body>
     <header>
       <h1>glyphpad</h1>
-      <span class="note">M6a: the extension API (view plugins, decorations, gutters, render layers); line numbers come from <code>glyphpad/gutter</code>. Mouse gestures and multiple cursors use VS Code-style bindings through <code>@glyphpad/keys</code>; press <kbd>F1</kbd> for the command palette. Motion blur is a GPU plugin pass.</span>
+      <span class="note">M6: <code>basicSetup</code> (line numbers, brackets, occurrences, indent guides, search) on the extension API, with VS Code-style bindings through <code>@glyphpad/keys</code>. <kbd>F1</kbd> opens the command palette, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd> search, <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>K</kbd> <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd> the keyboard shortcuts. Motion blur is a GPU plugin pass.</span>
       <label>
         Document
         <select id="doc">
@@ -182,6 +239,12 @@
         </select>
       </label>
       <label><input id="stats" type="checkbox" checked /> Stats overlay</label>
+      <span class="showcase" title="Plugin showcase: extensions written against the public API">
+        Plugins
+        <label><input id="bp" type="checkbox" /> Breakpoints</label>
+        <label><input id="trailing" type="checkbox" /> Trailing whitespace</label>
+        <label><input id="hover" type="checkbox" /> Hover info</label>
+      </span>
       <label title="GPU post pass from @glyphpad/motion-blur (?blur or ?blur=0.8 in the URL)"><input id="blur" type="checkbox" /> Motion blur</label>
       <label>
         Strength
