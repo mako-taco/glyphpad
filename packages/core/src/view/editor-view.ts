@@ -161,7 +161,7 @@ const RASTER_CAP = 512;
 const RASTER_MS = 1;
 const SMOOTH_MS = 120;
 /** Duration of the eased end of an animated scroll jump. */
-const JUMP_MS = 160;
+const JUMP_MS = 120;
 /** An animated jump eases over at most this fraction of the text area's height (or width). */
 const JUMP_TAIL = 0.5;
 const FRAME_MS = 1000 / 60;
