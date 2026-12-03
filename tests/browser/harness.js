@@ -8,12 +8,14 @@ import { bracketMatching, closeBrackets } from '../../packages/core/dist/bracket
 import { indentGuides } from '../../packages/core/dist/indent-guides.bench.js';
 import { highlightOccurrences } from '../../packages/core/dist/occurrences.bench.js';
 import { highlightWhitespace } from '../../packages/core/dist/whitespace.bench.js';
+import { search } from '../../packages/core/dist/search.bench.js';
+import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 
 const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
-const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace'].map((n) => `/packages/core/dist/${n}.bench.js`);
+const BUILTIN_BUNDLES = ['active-line', 'brackets', 'indent-guides', 'occurrences', 'whitespace', 'panel', 'search', 'tooltip'].map((n) => `/packages/core/dist/${n}.bench.js`);
 const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/core/dist/gutter.bench.js', ...BUILTIN_BUNDLES, '/packages/motion-blur/dist/index.bench.js'];
 const { Decoration, decorations, domEventHandlers, exceptionSink, gutter, inputHandler, mouseSelectionStyle, renderLayer, SelectionSet, StateField, updateListener, ViewPlugin } = core;
 
@@ -107,6 +109,20 @@ const EXT = {
   /** The M6b built-ins that draw (plan §8.9). */
   builtins: () => [highlightActiveLine(), bracketMatching(), indentGuides(), highlightOccurrences(), highlightWhitespace()],
   closeBrackets: () => closeBrackets(),
+  search: () => search(),
+  /** A hover tooltip naming the word under the pointer. */
+  hover: () =>
+    hoverTooltip(
+      (view, pos) => {
+        const doc = view.state.doc;
+        let a = pos;
+        let b = pos;
+        while (a > 0 && /\w/.test(doc.sliceString(a - 1, a))) a--;
+        while (b < doc.length && /\w/.test(doc.sliceString(b, b + 1))) b++;
+        return a === b ? null : { pos: a, create: () => ({ dom: tooltipBox(`word: ${doc.sliceString(a, b)}`) }) };
+      },
+      { delay: 30 },
+    ),
   probe: () => probePlugin(),
   /** A plugin that only counts its updates (allocation tests: allocations inlined into the core would count). */
   counter: () =>
@@ -358,7 +374,7 @@ const api = {
   },
   layout(i) {
     const s = views[i].surface;
-    return { textX: s.textX, gutterX: s.gutterX, cellW: views[i].metrics.cellW, plugin: views[i].plugin !== undefined };
+    return { textX: s.textX, gutterX: s.gutterX, height: s.height, cellW: views[i].metrics.cellW, plugin: views[i].plugin !== undefined };
   },
   hasOverlay(i) {
     return views[i].dom.querySelectorAll('canvas').length;

@@ -70,10 +70,9 @@ export class ContextKeys {
 
   /** The key's value, or undefined when it isn't declared. */
   get(name: string): ContextValue | undefined {
-    const slot = this._slots.get(name);
-    if (slot === undefined) return undefined;
     if (this._stale && this._refresh) this._refresh();
-    return this._read(slot);
+    const slot = this._slots.get(name);
+    return slot === undefined ? undefined : this._read(slot);
   }
 
   /** Declared keys, for binding UIs and when-clause validation. */

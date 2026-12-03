@@ -102,6 +102,24 @@ export const vscodeKeymap: readonly Binding[] = [
   b({ mac: 'shift+cmd+z', default: 'ctrl+y' }, 'editor.redo', W),
   b({ linux: 'ctrl+shift+z' }, 'editor.redo', W),
 
+  // Search (glyphpad/search): the panel's inputs publish searchInputFocus
+  b('mod+f', 'search.openPanel'),
+  b({ mac: 'alt+cmd+f', default: 'ctrl+h' }, 'search.openPanel'),
+  b('escape', 'search.closePanel', 'searchPanelOpen'),
+  b('enter', 'search.findNext', 'searchInputFocus'),
+  b('shift+enter', 'search.findPrevious', 'searchInputFocus'),
+  b('f3', 'search.findNext', 'searchPanelOpen'),
+  b('shift+f3', 'search.findPrevious', 'searchPanelOpen'),
+  b({ mac: 'cmd+g' }, 'search.findNext', 'searchPanelOpen'),
+  b({ mac: 'shift+cmd+g' }, 'search.findPrevious', 'searchPanelOpen'),
+  b('alt+enter', 'search.selectMatches', 'searchInputFocus'),
+  b('mod+shift+1', 'search.replaceNext', 'searchInputFocus'),
+  b('mod+alt+enter', 'search.replaceAll', 'searchInputFocus'),
+  b({ mac: 'alt+cmd+c', default: 'alt+c' }, 'search.toggleCaseSensitive', 'searchPanelOpen'),
+  b({ mac: 'alt+cmd+w', default: 'alt+w' }, 'search.toggleWholeWord', 'searchPanelOpen'),
+  b({ mac: 'alt+cmd+r', default: 'alt+r' }, 'search.toggleRegexp', 'searchPanelOpen'),
+  b({ mac: 'alt+cmd+l', default: 'alt+l' }, 'search.toggleInSelection', 'searchPanelOpen'),
+
   // Demo shell
   b('mod+shift+p', 'demo.showCommands'),
   b('f1', 'demo.showCommands'),
@@ -140,4 +158,5 @@ export const unboundCommands: Readonly<Record<string, string>> = {
   'editor.selectTopOfViewport': 'palette only',
   'editor.selectMiddleOfViewport': 'palette only',
   'editor.selectBottomOfViewport': 'palette only',
+  'brackets.deleteBracketPair': 'Backspace runs it through closeBrackets’ beforeinput hook',
 };

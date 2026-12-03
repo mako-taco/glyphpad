@@ -53,6 +53,30 @@
       "bench": "./dist/whitespace.bench.js",
       "development": "./dist/whitespace.dev.js",
       "default": "./dist/whitespace.js"
+    },
+    "./panel": {
+      "types": "./dist/types/panel.d.ts",
+      "bench": "./dist/panel.bench.js",
+      "development": "./dist/panel.dev.js",
+      "default": "./dist/panel.js"
+    },
+    "./tooltip": {
+      "types": "./dist/types/tooltip.d.ts",
+      "bench": "./dist/tooltip.bench.js",
+      "development": "./dist/tooltip.dev.js",
+      "default": "./dist/tooltip.js"
+    },
+    "./search": {
+      "types": "./dist/types/search.d.ts",
+      "bench": "./dist/search.bench.js",
+      "development": "./dist/search.dev.js",
+      "default": "./dist/search.js"
+    },
+    "./basic-setup": {
+      "types": "./dist/types/basic-setup.d.ts",
+      "bench": "./dist/basic-setup.bench.js",
+      "development": "./dist/basic-setup.dev.js",
+      "default": "./dist/basic-setup.js"
     }
   },
   "files": [
@@ -68,6 +92,10 @@
     "brackets",
     "indent-guides",
     "occurrences",
-    "whitespace"
+    "whitespace",
+    "panel",
+    "tooltip",
+    "search",
+    "basic-setup"
   ]
 }

@@ -126,7 +126,7 @@ export interface EditorViewConfig {
   gpuPasses?: boolean;
 }
 
-export type ViewEvent = 'scroll' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported';
+export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported';
 export type ViewListener = (view: EditorView) => void;
 export type ContextMenuListener = (view: EditorView, info: ContextMenuInfo) => void;
 
@@ -217,6 +217,7 @@ export class EditorView implements FrameClient, IdleTask {
   readonly _budget: FrameBudgetGroup;
 
   private _theme: ResolvedTheme;
+  private _themeSpec: Theme;
   private readonly _palette = new Uint32Array(7);
   private readonly _font: FontOptions;
   private readonly _ownsDevice: boolean;
@@ -274,6 +275,7 @@ export class EditorView implements FrameClient, IdleTask {
   private readonly _listeners: Record<ViewEvent, ViewListener[]> & { contextmenu: ContextMenuListener[] } = {
     scroll: [],
     budgetexceeded: [],
+    theme: [],
     passerror: [],
     renderpassunsupported: [],
     contextmenu: [],
@@ -395,7 +397,8 @@ export class EditorView implements FrameClient, IdleTask {
     };
     this.scheduler = FrameScheduler.of(globalThis.document);
     this._font = { ...config.font };
-    this._theme = resolveTheme({ ...lightTheme, ...config.theme });
+    this._themeSpec = { ...lightTheme, ...config.theme };
+    this._theme = resolveTheme(this._themeSpec);
     this._fillPalette();
     this._overscan = config.overscan ?? 4;
     this._padCss = config.paddingLeft ?? 4;
@@ -810,10 +813,17 @@ export class EditorView implements FrameClient, IdleTask {
     }
   }
 
+  /** The theme colors (CSS hex), for DOM that plugins draw (panels, tooltips). */
+  get theme(): Readonly<Theme> {
+    return this._themeSpec;
+  }
+
   /** Changes the theme colors. */
   setTheme(theme: Partial<Theme>): void {
-    this._theme = resolveTheme({ ...lightTheme, ...theme });
+    this._themeSpec = { ...lightTheme, ...theme };
+    this._theme = resolveTheme(this._themeSpec);
     this._gutterLines = -1;
+    for (const f of this._listeners.theme) f(this);
     this._fillPalette();
     this.surface.background = this._theme.background;
     this.surface.gamma = this._theme.gamma;
