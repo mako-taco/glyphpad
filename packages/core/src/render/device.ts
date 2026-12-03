@@ -83,6 +83,13 @@ export class GpuDevice implements RenderDevice {
   gl: WebGL2RenderingContext;
   /** The context is lost; Surfaces keep their model and input, rendering resumes on restore. */
   lost = false;
+  /**
+   * Three losses within a minute (§7.6.4): the Device gives up on WebGL, and views with the
+   * Canvas2D renderer (glyphpad/canvas2d) move to `fallback`, one per Device.
+   */
+  failed = false;
+  fallback: RenderDevice | null = null;
+  private readonly _lossTimes = new Float64Array(3).fill(-Infinity);
   /** Device frame counter (one per rendered frame). */
   frame = 0;
   readonly surfaces: Surface[] = [];
@@ -209,9 +216,15 @@ export class GpuDevice implements RenderDevice {
   /** @cold */
   private _onLost(): void {
     this.lost = true;
-    this.stats.contextLosses++;
+    const t = this._lossTimes;
+    const now = performance.now();
+    t[this.stats.contextLosses++ % 3] = now;
+    if (now - Math.min(t[0]!, t[1]!, t[2]!) < 60_000) this.failed = true;
     this._programs.clear();
-    for (let i = 0; i < this.surfaces.length; i++) this.surfaces[i]!.graph?.lost();
+    for (const s of this.surfaces.slice()) {
+      s.graph?.lost();
+      s.onLost?.();
+    }
   }
 
   /** @cold Rebuilds programs and atlases; Surfaces re-create their buffers and lay out again. */

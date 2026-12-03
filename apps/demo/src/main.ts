@@ -3,6 +3,7 @@ import { Compartment, EditorState, EditorView, darkTheme, lightTheme, type Exten
 import { lezer } from '../../../packages/core/src/lang-lezer.js';
 import { textmate } from '../../../packages/core/src/lang-textmate.js';
 import { dark as darkSyntax } from '../../../packages/core/src/themes/dark.js';
+import { statsOverlay } from '../../../packages/core/src/stats.js';
 import { light as lightSyntax } from '../../../packages/core/src/themes/light.js';
 import { parser as jsParser } from '@lezer/javascript';
 import { motionBlur } from '../../../packages/motion-blur/src/index.js';
@@ -59,7 +60,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [basicSetup, shell.extensions, effects.of(blurExtension()), showcase.of(showcaseExtensions()), languages[key] ?? [], syntaxColors.of(syntaxTheme())] });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [basicSetup, statsOverlay(), shell.extensions, effects.of(blurExtension()), showcase.of(showcaseExtensions()), languages[key] ?? [], syntaxColors.of(syntaxTheme())] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }

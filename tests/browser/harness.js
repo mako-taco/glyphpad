@@ -638,6 +638,19 @@ const api = {
   contextLost(i) {
     return views[i].device.gl.isContextLost();
   },
+  /** Counts a view's 'contextlost' / 'contextrestored' events. */
+  countContextEvents(i) {
+    const c = (api.contextEvents[i] = { lost: 0, restored: 0 });
+    views[i].on('contextlost', () => c.lost++);
+    views[i].on('contextrestored', () => c.restored++);
+  },
+  contextEvents: {},
+  sameDevice(a, b) {
+    return views[a].device === views[b].device;
+  },
+  contextEventsOf(i) {
+    return api.contextEvents[i];
+  },
   edit(i, from, to, insert) {
     views[i].dispatch({ changes: { from, to, insert } });
     return settle();

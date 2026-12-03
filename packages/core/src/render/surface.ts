@@ -77,6 +77,8 @@ export class Surface {
   graph: FrameGraph | null = null;
   /** Called after a context restore, so the owner can schedule a full frame. */
   onRestored: (() => void) | null = null;
+  /** Called when the Device's context is lost. */
+  onLost: (() => void) | null = null;
 
   constructor(device: RenderDevice, canvas: HTMLCanvasElement, font: AtlasFont, counters: Float64Array) {
     this.device = device;

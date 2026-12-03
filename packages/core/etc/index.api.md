@@ -835,7 +835,7 @@ export class EditorView implements FrameClient, IdleTask {
     on(type: ViewEvent, fn: ViewListener): () => void;
     // (undocumented)
     on(type: 'contextmenu', fn: ContextMenuListener): () => void;
-    _passEmit(type: 'passerror' | 'renderpassunsupported' | 'budgetexceeded', id: string): void;
+    _passEmit(type: Exclude<ViewEvent, 'scroll' | 'theme'>, id: string): void;
     get passErrors(): ReadonlyMap<string, string>;
     passEvent: string;
     _passFailed(id: string, message: string): void;
@@ -1234,6 +1234,9 @@ export class GpuDevice implements RenderDevice {
     destroy(): void;
     // (undocumented)
     _detach(surface: Surface): void;
+    failed: boolean;
+    // (undocumented)
+    fallback: RenderDevice | null;
     frame: number;
     // (undocumented)
     gl: WebGL2RenderingContext;
@@ -2453,6 +2456,14 @@ export interface StateFieldConfig<Value> {
 }
 
 // @public (undocumented)
+export type StatsOverlayFactory = (parent: HTMLElement, stats: FrameStats) => {
+    destroy(): void;
+};
+
+// @public
+export const statsOverlayView: Facet<StatsOverlayFactory, StatsOverlayFactory | null>;
+
+// @public (undocumented)
 export const STREAM_CELL = 0;
 
 // @public (undocumented)
@@ -2542,6 +2553,7 @@ export class Surface {
     height: number;
     // (undocumented)
     leftCol: number;
+    onLost: (() => void) | null;
     onRestored: (() => void) | null;
     _pointRects(gl: WebGL2RenderingContext, first: number): void;
     _present(source: HTMLCanvasElement | OffscreenCanvas, _y0: number): void;
@@ -2812,7 +2824,7 @@ export class ViewCommandRegistry {
 export const viewCommands: readonly CommandInfo[];
 
 // @public (undocumented)
-export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported';
+export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported' | 'contextlost' | 'contextrestored';
 
 // @public (undocumented)
 export type ViewListener = (view: EditorView) => void;

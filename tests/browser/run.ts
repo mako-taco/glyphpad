@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -262,6 +262,47 @@ const tests: Record<string, () => Promise<void>> = {
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();
     }
+  },
+
+  // Three context losses within a minute (§7.6.4) move a Device's views to the Canvas2D renderer:
+  // a private view gets a fresh canvas, two views of a shared Device move to one Canvas2D Device.
+  async contextLossFallback() {
+    const ctx = await open(1);
+    const p = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220 });
+    const a = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 240, shared: true });
+    const b = await t(ctx, 'create', { doc: SAMPLE, width: 560, height: 220, top: 480, shared: true });
+    for (const v of [p, a, b]) await t(ctx, 'countContextEvents', v);
+    const before = await shot(ctx, p);
+    const cycle = async (v: number, restore: boolean): Promise<void> => {
+      await t(ctx, 'loseContext', v);
+      await ctx.page.waitForFunction((i) => (window as any).t.rendererOf(i) === 'canvas2d' || (window as any).t.contextLost(i), v);
+      if (!restore) return;
+      await t(ctx, 'restoreContext', v);
+      await ctx.page.waitForFunction((i) => !(window as any).t.contextLost(i), v);
+      await ctx.page.waitForTimeout(30);
+    };
+    for (const v of [p, a]) {
+      await cycle(v, true);
+      await cycle(v, true);
+      check((await t(ctx, 'rendererOf', v)) === 'webgl2', 'fell back after two losses');
+      await cycle(v, false);
+      check((await t(ctx, 'rendererOf', v)) === 'canvas2d', 'no Canvas2D fallback after three losses');
+    }
+    check((await t(ctx, 'rendererOf', b)) === 'canvas2d', 'second shared view stayed on WebGL2');
+    check(await t(ctx, 'sameDevice', a, b), 'shared views moved to different Canvas2D Devices');
+    for (const v of [p, a, b]) {
+      const e = await t(ctx, 'contextEventsOf', v);
+      check(e.lost === 3 && e.restored === 2, `view ${v} context events ${JSON.stringify(e)}`);
+    }
+    await t(ctx, 'scrollTo', p, 0, 0);
+    await t(ctx, 'settle');
+    const after = await shot(ctx, p);
+    writeFileSync(join(outDir, 'context-fallback.png'), Buffer.from(after.split(',')[1]!, 'base64'));
+    const d = await t(ctx, 'diff', before, after);
+    check(d.pctOver32 < 0.5, `Canvas2D render after fallback differs: ${JSON.stringify(d)}`);
+    await t(ctx, 'edit', b, 0, 0, 'x');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
   },
 
   async canvas2dScroll() {
