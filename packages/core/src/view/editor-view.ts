@@ -318,7 +318,7 @@ export class EditorView implements FrameClient, IdleTask {
   private _blinkStart = 0;
   private _blinkReset = true;
   private _caretOn = true;
-  private _blinkTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  private _blinkTimer = 0;
   private readonly _blinkWake = (): void => {
     this._blinkTimer = 0;
     this.scheduler.request(this);
@@ -846,7 +846,7 @@ export class EditorView implements FrameClient, IdleTask {
   destroy(): void {
     if (this._destroyed) return;
     this._destroyed = true;
-    if (this._blinkTimer !== 0) clearTimeout(this._blinkTimer);
+    if (this._blinkTimer !== 0) this.scheduler.host.clearTimer(this._blinkTimer);
     this.scheduler.unregister(this);
     for (const f of this._cleanup) f();
     this.setStatsOverlay(false);
@@ -1432,7 +1432,7 @@ export class EditorView implements FrameClient, IdleTask {
     if (on && period > 0) {
       const phase = (time - this._blinkStart) % (2 * period);
       on = phase < period;
-      if (this._blinkTimer === 0) this._blinkTimer = setTimeout(this._blinkWake, Math.max(16, period - (phase % period)) | 0);
+      if (this._blinkTimer === 0) this._blinkTimer = this.scheduler.host.setTimer(this._blinkWake, Math.max(16, period - (phase % period)) | 0);
     }
     if (on !== this._caretOn) {
       this._caretOn = on;

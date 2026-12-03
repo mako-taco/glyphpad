@@ -1048,6 +1048,8 @@ export interface FrameHold {
 // @public (undocumented)
 export interface FrameHost {
     // (undocumented)
+    clearTimer(id: number): void;
+    // (undocumented)
     inputPending(): boolean;
     // (undocumented)
     now(): number;
@@ -1055,6 +1057,7 @@ export interface FrameHost {
     requestFrame(cb: (time: number) => void): void;
     // (undocumented)
     requestIdle(cb: () => void): void;
+    setTimer(cb: () => void, ms: number): number;
 }
 
 // @public
@@ -2521,6 +2524,8 @@ export interface TargetDesc {
 
 // @public (undocumented)
 export class TestClock implements FrameHost {
+    // (undocumented)
+    clearTimer(id: number): void;
     flushIdle(maxSlices?: number): number;
     get framePending(): boolean;
     get idlePending(): boolean;
@@ -2533,6 +2538,8 @@ export class TestClock implements FrameHost {
     // (undocumented)
     requestIdle(cb: () => void): void;
     runIdleSlice(): boolean;
+    // (undocumented)
+    setTimer(cb: () => void, ms: number): number;
     settle(maxFrames?: number, ms?: number): number;
     step(ms?: number, idle?: boolean): boolean;
     steps: number;

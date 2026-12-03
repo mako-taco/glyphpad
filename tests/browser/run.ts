@@ -1620,7 +1620,7 @@ async function timing(): Promise<void> {
 let failed = 0;
 console.log(`browser ${browser.version()}`);
 for (const [name, fn] of Object.entries(tests)) {
-  if (ONLY && name !== ONLY) continue;
+  if (ONLY && !ONLY.split(',').includes(name)) continue;
   const t0 = performance.now();
   try {
     await fn();

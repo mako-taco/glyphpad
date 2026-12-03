@@ -10,6 +10,13 @@ export class TestClock implements FrameHost {
   steps = 0;
   private _frame: ((time: number) => void) | null = null;
   private _idle: (() => void) | null = null;
+  // Timers on the simulated clock, unordered, in the first `_timers` slots. Slots are reused rather
+  // than truncated, so a steady blink timer doesn't reallocate the arrays.
+  private _timerIds: number[] = [];
+  private _timerDue: number[] = [];
+  private _timerCbs: (() => void)[] = [];
+  private _timers = 0;
+  private _nextTimer = 1;
 
   now(): number {
     return this.time;
@@ -25,6 +32,44 @@ export class TestClock implements FrameHost {
 
   inputPending(): boolean {
     return false;
+  }
+
+  setTimer(cb: () => void, ms: number): number {
+    const id = this._nextTimer++;
+    const i = this._timers++;
+    this._timerIds[i] = id;
+    this._timerDue[i] = this.time + ms;
+    this._timerCbs[i] = cb;
+    return id;
+  }
+
+  clearTimer(id: number): void {
+    for (let i = 0; i < this._timers; i++) {
+      if (this._timerIds[i] === id) {
+        this._removeTimer(i);
+        return;
+      }
+    }
+  }
+
+  /** @hot */
+  private _removeTimer(i: number): void {
+    const last = --this._timers;
+    this._timerIds[i] = this._timerIds[last]!;
+    this._timerDue[i] = this._timerDue[last]!;
+    this._timerCbs[i] = this._timerCbs[last]!;
+    this._timerIds[last] = 0;
+  }
+
+  /** @hot Runs the timers due by now, in no particular order (callbacks may add timers). */
+  private _runTimers(): void {
+    for (let i = 0; i < this._timers; ) {
+      if (this._timerDue[i]! <= this.time) {
+        const cb = this._timerCbs[i]!;
+        this._removeTimer(i);
+        cb();
+      } else i++;
+    }
   }
 
   /** Whether a frame is waiting for the next step. */
@@ -43,6 +88,7 @@ export class TestClock implements FrameHost {
    */
   step(ms = 1000 / 60, idle = false): boolean {
     this.time += ms;
+    if (this._timers !== 0) this._runTimers();
     const f = this._frame;
     this._frame = null;
     if (f) {
