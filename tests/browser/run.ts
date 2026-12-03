@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","glyphpad/fold":"/packages/core/dist/fold.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/overlay":"/packages/core/dist/overlay.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","glyphpad/fold":"/packages/core/dist/fold.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -303,6 +303,86 @@ const tests: Record<string, () => Promise<void>> = {
     await t(ctx, 'edit', b, 0, 0, 'x');
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
+  },
+
+  // §7.6.4: 50 editors on shared Devices of at most 25 Surfaces each. A context loss reaches only
+  // one Device's 25 editors, and their restore is spread over frames under the device budget.
+  async manySurfacesContextLoss() {
+    const ctx = await open(1, 1000, 1400);
+    check(await t(ctx, 'groupShares'), 'GpuDevice.create({ group }) does not share by group');
+    const ids: number[] = [];
+    for (let k = 0; k < 50; k++) {
+      ids.push(await t(ctx, 'create', { doc: SAMPLE, width: 196, height: 136, left: (k % 5) * 200, top: Math.floor(k / 5) * 140, shared: true, sharedOptions: { maxSurfacesPerDevice: 25 } }));
+    }
+    await t(ctx, 'settle');
+    check((await t(ctx, 'deviceCount', ids)) === 2, `50 views on ${await t(ctx, 'deviceCount', ids)} Devices, expected 2`);
+    const first = ids.slice(0, 25);
+    const second = ids.slice(25);
+    check((await t(ctx, 'deviceCount', first)) === 1, 'the first 25 views are not on one Device');
+    const before = await shot(ctx, ids[3]!);
+    await t(ctx, 'loseContext', ids[3]);
+    await ctx.page.waitForFunction((i) => (window as any).t.contextLost(i), ids[3]);
+    check(!(await t(ctx, 'contextLost', ids[30])), 'the loss reached the other Device');
+    const { counts, left } = await t(ctx, 'restoreAndTrack', first);
+    console.log(`    restore of 25 Surfaces over ${counts.length} frames: ${counts.join(' ')}`);
+    check(left === 0, `${left} views did not restore`);
+    check(Math.max(...counts) < 25, 'every Surface restored in one frame');
+    await t(ctx, 'settle');
+    const after = await shot(ctx, ids[3]!);
+    const d = await t(ctx, 'diff', before, after);
+    check(d.pctOver32 < 0.5, `render after restore differs: ${JSON.stringify(d)}`);
+    check((await t(ctx, 'deviceCount', second)) === 1, 'the second Device changed');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  // §7.6.3 overlay presentation: one page-wide canvas draws every editor at its rectangle.
+  async overlayPresentation() {
+    const ctx = await open(1);
+    const ref = await t(ctx, 'create', { doc: SAMPLE, width: 400, height: 200, left: 0, top: 0 });
+    // Kept inside the viewport, since an element screenshot scrolls the page to its element.
+    const a = await t(ctx, 'create', { doc: SAMPLE, width: 400, height: 200, left: 440, top: 200, overlay: true });
+    const b = await t(ctx, 'create', { doc: SAMPLE, width: 400, height: 200, left: 440, top: 440, overlay: true });
+    await t(ctx, 'settle');
+    check(await t(ctx, 'sameDevice', a, b), 'overlay views on different Devices');
+    const want = await shot(ctx, ref);
+    for (const v of [a, b]) {
+      const d = await t(ctx, 'diff', want, await shot(ctx, v));
+      check(d.pctOver32 < 0.5, `overlay view ${v} differs from a private one: ${JSON.stringify(d)}`);
+    }
+    // Only b redraws on an edit; a keeps its pixels (preserveDrawingBuffer).
+    await t(ctx, 'edit', b, 0, 0, '// x\n');
+    check((await t(ctx, 'diff', want, await shot(ctx, a))).pctOver32 < 0.5, 'a lost its pixels when b redrew');
+    check((await t(ctx, 'diff', want, await shot(ctx, b))).pctOver32 > 0.5, 'b did not redraw');
+    await t(ctx, 'edit', b, 0, 5, '');
+    // Page scroll moves the editors; the overlay re-measures and redraws them.
+    await t(ctx, 'scrollPage', 100);
+    writeFileSync(join(outDir, 'overlay-scrolled.png'), await ctx.page.screenshot());
+    for (const v of [a, b]) {
+      const d = await t(ctx, 'diff', want, await shot(ctx, v));
+      check(d.pctOver32 < 0.5, `overlay view ${v} wrong after page scroll: ${JSON.stringify(d)}`);
+    }
+    check((await t(ctx, 'rendererOf', a)) === 'webgl2', 'overlay view not on WebGL2');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  // Benchmark B8 (life/many-editors, plan §7.6.3): private, shared-copy and shared-overlay Devices
+  // at 4, 16, 50 and 200 editors. Reported only; shared modes must use a single WebGL context.
+  async manyEditors() {
+    const small = 'function f(n) {\n  return n < 2 ? n : f(n - 1) + f(n - 2);\n}\nconst x = f(10);\n';
+    console.log('    mode     n   create ms  contexts  backbuffers MB  visible  all-dirty frame ms (frames)  type ms');
+    for (const mode of ['private', 'copy', 'overlay']) {
+      for (const n of [4, 16, 50, 200]) {
+        const ctx = await open(1);
+        const r = await t(ctx, 'manyEditors', mode, n, small);
+        console.log(
+          `    ${mode.padEnd(8)} ${String(n).padStart(3)} ${r.createMs.toFixed(0).padStart(10)} ${String(r.contexts).padStart(9)} ${r.mb.toFixed(1).padStart(15)} ${String(r.visible).padStart(8)} ${r.allMs.toFixed(1).padStart(19)} (${r.allFrames.toFixed(1)}) ${r.typeMs.toFixed(2).padStart(8)}`,
+        );
+        if (mode !== 'private') check(r.contexts === 1 && r.devices === 1, `${mode} with ${n} editors used ${r.devices} Devices`);
+        await ctx.context.close();
+      }
+    }
   },
 
   async canvas2dScroll() {

@@ -1225,6 +1225,7 @@ export class GlyphAtlas {
 
 // @public (undocumented)
 export class GpuDevice implements RenderDevice {
+    protected constructor(canvas: HTMLCanvasElement | OffscreenCanvas, shared: boolean, options: GpuDeviceOptions, attrs?: WebGLContextAttributes);
     acquireAtlas(font: AtlasFont): GlyphAtlas;
     // (undocumented)
     _attach(surface: Surface): void;
@@ -1234,6 +1235,8 @@ export class GpuDevice implements RenderDevice {
     readonly canvas: HTMLCanvasElement | OffscreenCanvas;
     static create(options?: GpuDeviceOptions): GpuDevice;
     destroy(): void;
+    // (undocumented)
+    _destroyed: boolean;
     // (undocumented)
     _detach(surface: Surface): void;
     failed: boolean;
@@ -1248,11 +1251,13 @@ export class GpuDevice implements RenderDevice {
     // (undocumented)
     readonly maxAtlasPages: number;
     passCaps: PassCaps;
+    protected _place(surface: Surface): number;
     static _private(canvas: HTMLCanvasElement, options?: GpuDeviceOptions): GpuDevice;
     readonly _programs: Map<string, SharedProgram>;
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
+    _room(): GpuDevice;
     // (undocumented)
     readonly shared: boolean;
     // (undocumented)
@@ -1268,12 +1273,15 @@ export class GpuDevice implements RenderDevice {
     get surfaceCount(): number;
     // (undocumented)
     readonly surfaces: Surface[];
+    protected _x0: number;
 }
 
 // @public (undocumented)
 export interface GpuDeviceOptions {
     budgetMs?: number;
+    group?: string;
     maxAtlasPages?: number;
+    maxSurfacesPerDevice?: number;
     presentation?: 'copy';
     shared?: boolean;
     wrapContext?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext;
@@ -2064,9 +2072,11 @@ export interface RenderDevice extends FrameBudgetGroup {
     _invalidateState(): void;
     readonly kind: 'webgl2' | 'canvas2d';
     readonly lost: boolean;
+    readonly overlay?: boolean;
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
+    _room(): RenderDevice;
     // (undocumented)
     readonly stats: {
         contextLosses: number;
@@ -2558,6 +2568,7 @@ export class Surface {
     height: number;
     // (undocumented)
     leftCol: number;
+    onInvalidate: (() => void) | null;
     onLost: (() => void) | null;
     onRestored: (() => void) | null;
     _pointRects(gl: WebGL2RenderingContext, first: number): void;

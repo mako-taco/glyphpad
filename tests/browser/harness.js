@@ -18,6 +18,7 @@ import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.j
 import { lezer } from 'glyphpad/lang-lezer';
 import { textmate, textmatePlugin } from 'glyphpad/lang-textmate';
 import { canvas2d } from 'glyphpad/canvas2d';
+import { OverlayDevice } from 'glyphpad/overlay';
 import { dark as darkSyntax } from 'glyphpad/themes/dark';
 import { light as lightSyntax } from 'glyphpad/themes/light';
 import { parser as jsParser } from '@lezer/javascript';
@@ -348,7 +349,7 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false, renderer, noWebgl2 = false }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false, renderer, noWebgl2 = false, sharedOptions = {}, overlay = false }) {
     await fontReady;
     // The Canvas2D renderer has no GL context to spy on.
     if (renderer === 'canvas2d' || noWebgl2) spy = false;
@@ -357,8 +358,11 @@ const api = {
     const gpuOptions = spy ? { wrapContext: wrap() } : {};
     if (!spy) spies.push(null);
     let gpu;
-    if (shared === true) {
-      api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap() });
+    if (overlay) {
+      api.overlayDevice ??= OverlayDevice.create({ wrapContext: wrap() });
+      gpu = api.overlayDevice;
+    } else if (shared === true) {
+      api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap(), ...sharedOptions });
       gpu = api.sharedDevice;
     }
     const compartment = new Compartment();
@@ -647,6 +651,111 @@ const api = {
     views[i].on('contextrestored', () => c.restored++);
   },
   contextEvents: {},
+  /**
+   * Benchmark B8 (life/many-editors): `n` small editors in `mode` ('private' | 'copy' | 'overlay').
+   * Returns creation time, live WebGL contexts, backbuffer bytes, the time of a frame that redraws
+   * every editor on screen, and of typing into one editor.
+   */
+  async manyEditors(mode, n, doc) {
+    const ids = [];
+    const t0 = performance.now();
+    for (let k = 0; k < n; k++) {
+      ids.push(
+        await api.create({
+          doc,
+          width: 180,
+          height: 96,
+          left: (k % 5) * 196,
+          top: Math.floor(k / 5) * 104,
+          shared: mode === 'copy',
+          overlay: mode === 'overlay',
+          sharedOptions: { maxSurfacesPerDevice: 1000 },
+          spy: false,
+        }),
+      );
+    }
+    settle();
+    const createMs = performance.now() - t0;
+    // Let the IntersectionObservers report which editors are off screen.
+    await new Promise((r) => setTimeout(r, 100));
+    settle();
+    const devices = new Set(ids.map((i) => views[i].device));
+    let contexts = 0;
+    let bytes = 0;
+    for (const d of devices) {
+      if (!d.gl.isContextLost()) contexts++;
+      bytes += d.canvas.width * d.canvas.height * 4;
+    }
+    if (mode === 'copy') for (const i of ids) bytes += views[i].canvas.width * views[i].canvas.height * 4;
+    const visible = ids.filter((i) => views[i]._visible).length;
+    // Every editor dirty at once, as after a theme change.
+    let all = 0;
+    let frames = 0;
+    for (let r = 0; r < 5; r++) {
+      for (const i of ids) views[i].surface.onInvalidate();
+      const a = performance.now();
+      frames += settle();
+      all += performance.now() - a;
+    }
+    // Typing into the first editor.
+    const a = performance.now();
+    for (let r = 0; r < 30; r++) {
+      views[ids[0]].dispatch({ changes: { from: 0, insert: 'x' } });
+      settle();
+    }
+    const typeMs = (performance.now() - a) / 30;
+    for (const i of ids) api.destroy(i);
+    api.sharedDevice = undefined;
+    api.overlayDevice = undefined;
+    return { createMs, contexts, devices: devices.size, mb: bytes / 1048576, visible, allMs: all / 5, allFrames: frames / 5, typeMs };
+  },
+  /** Makes the page scrollable and scrolls it to `y`. */
+  async scrollPage(y) {
+    if (!document.getElementById('spacer')) {
+      const el = box(10, 4000, 0, 0);
+      el.id = 'spacer';
+    }
+    scrollTo(0, y);
+    await new Promise((r) => setTimeout(r, 50));
+    settle();
+  },
+  /** How many different Devices the views `ids` render on. */
+  deviceCount(ids) {
+    return new Set(ids.map((i) => views[i].device)).size;
+  },
+  /** `GpuDevice.create` with a group returns the group's live Device. */
+  groupShares() {
+    const a = GpuDevice.create({ group: 'g' });
+    const b = GpuDevice.create({ group: 'g' });
+    const c = GpuDevice.create({ group: 'h' });
+    const ok = a === b && a !== c;
+    a.destroy();
+    c.destroy();
+    return ok && GpuDevice.create({ group: 'g' }) !== a;
+  },
+  /**
+   * Restores the lost context and counts, per frame of the test clock, how many of the views `ids` re-laid
+   * out after the restore in that frame (§7.6.4: restores spread over frames under the device budget).
+   */
+  async restoreAndTrack(ids) {
+    const lost = views[ids[0]].device;
+    api.loseExt.restoreContext();
+    for (let k = 0; k < 200 && lost.lost; k++) await new Promise((r) => setTimeout(r, 10));
+    const pending = new Set(ids.filter((i) => views[i].surface.restored));
+    const counts = [];
+    for (let k = 0; k < 300 && pending.size > 0; k++) {
+      clock.step();
+      let n = 0;
+      for (const i of pending) {
+        if (!views[i].surface.restored) {
+          pending.delete(i);
+          n++;
+        }
+      }
+      counts.push(n);
+    }
+    return { counts, left: pending.size };
+  },
   sameDevice(a, b) {
     return views[a].device === views[b].device;
   },
