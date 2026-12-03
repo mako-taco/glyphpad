@@ -63,6 +63,14 @@
       "limit": "3 KB"
     },
     {
+      "name": "glyphpad/stats",
+      "path": "packages/core/dist/stats.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
       "name": "glyphpad/gutter",
       "path": "packages/core/dist/gutter.js",
       "ignore": [

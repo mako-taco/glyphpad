@@ -39,7 +39,7 @@ import { RECT_FLOATS, Surface } from '../render/surface.js';
 import { parseColor, STYLE_BOLD, STYLE_ITALIC, STYLE_LINE, STYLE_SQUIGGLE, STYLE_STRIKE, STYLE_UNDERLINE } from '../soa/intern.js';
 import { ChunkedLineTable, type LineColumn } from '../soa/line-table.js';
 import { RangeCursor, type RangeSet } from '../soa/range-set.js';
-import type { Extension } from '../state/extension.js';
+import { type Extension, Facet } from '../state/extension.js';
 import { EditorState, Transaction, type TransactionSpec } from '../state/transaction.js';
 import type { TextBuffer } from '../text/piece-tree.js';
 import { contextKey, ContextKeys, detectPlatform } from './context-keys.js';
@@ -47,7 +47,6 @@ import { InputController } from './input.js';
 import { type FontOptions, type GridMetrics, measureFont } from './metrics.js';
 import { type ContextMenuInfo, MouseController, type MouseOptions } from './mouse.js';
 import { easeOut, isNotchedWheel, normalizeWheel, scrollForThumb, thumb, thumbGeometry } from './scroll.js';
-import { StatsOverlay } from './stats-overlay.js';
 import { lightTheme, type ResolvedTheme, resolveTheme, systemColors, type Theme } from './theme.js';
 import { ViewCommandRegistry } from './view-commands.js';
 import {
@@ -125,7 +124,7 @@ export interface EditorViewConfig {
   overscan?: number;
   /** Text padding on the left, CSS px. Default 4. */
   paddingLeft?: number;
-  /** Show the stats overlay (development aid). */
+  /** Show the stats overlay (development aid; needs `statsOverlay()` from glyphpad/stats). */
   statsOverlay?: boolean;
   /** Accessible name of the editor (the input element's `aria-label`). Default 'Editor content'. */
   ariaLabel?: string;
@@ -138,7 +137,15 @@ export interface EditorViewConfig {
   gpuPasses?: boolean;
 }
 
-export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported';
+export type StatsOverlayFactory = (parent: HTMLElement, stats: FrameStats) => { destroy(): void };
+
+/** The stats overlay, provided by `statsOverlay()` from glyphpad/stats. */
+export const statsOverlayView = Facet.define<StatsOverlayFactory, StatsOverlayFactory | null>({
+  name: 'statsOverlayView',
+  combine: (values) => values[0] ?? null,
+});
+
+export type ViewEvent = 'scroll' | 'theme' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported' | 'contextlost' | 'contextrestored';
 export type ViewListener = (view: EditorView) => void;
 export type ContextMenuListener = (view: EditorView, info: ContextMenuInfo) => void;
 
@@ -311,6 +318,8 @@ export class EditorView implements FrameClient, IdleTask {
     theme: [],
     passerror: [],
     renderpassunsupported: [],
+    contextlost: [],
+    contextrestored: [],
     contextmenu: [],
   };
   // GPU passes (§7.5): the frame graph exists only while the configuration has a renderPass.
@@ -331,7 +340,7 @@ export class EditorView implements FrameClient, IdleTask {
   private _prevScrollY = 0;
   /** Benchmark hooks: [pinned, x, y] scroll velocity in CSS px/s. */
   readonly _velocityPin = new Float64Array(3);
-  private _overlay: StatsOverlay | null = null;
+  private _overlay: { destroy(): void } | null = null;
   private _destroyed = false;
   private readonly _cleanup: (() => void)[] = [];
   private _lastIdleSlices = 0;
@@ -465,13 +474,7 @@ export class EditorView implements FrameClient, IdleTask {
     // Plugin GPU passes need WebGL2; on the Canvas2D renderer only their `fallback2d` runs (§7.5.6).
     this.capabilities = { gpuPasses: config.gpuPasses !== false && this.device.kind === 'webgl2' };
     this._budget = this.device;
-    this.surface = new Surface(this.device, canvas, this.metrics, this.stats.counters);
-    this.surface.background = this._theme.background;
-    this.surface.gamma = this._theme.gamma;
-    this.surface.onRestored = () => {
-      this._dirty.front.flags |= DIRTY_ALL | DIRTY_SIZE | DIRTY_SCROLLBARS;
-      this.scheduler.request(this);
-    };
+    this.surface = this._newSurface(canvas);
     const doc = this.state.doc;
     this._lineTable = new ChunkedLineTable(doc.lineCount);
     this._widths = this._lineTable.defineColumn('widthCols', Uint32Array, WIDTH_UNKNOWN);
@@ -835,10 +838,53 @@ export class EditorView implements FrameClient, IdleTask {
   }
 
   /** @cold Called by the frame graph for pass events. */
-  _passEmit(type: 'passerror' | 'renderpassunsupported' | 'budgetexceeded', id: string): void {
+  _passEmit(type: Exclude<ViewEvent, 'scroll' | 'theme'>, id: string): void {
     this.passEvent = id;
     const list = this._listeners[type];
     for (let i = 0; i < list.length; i++) list[i]!(this);
+  }
+
+  /** @cold A Surface on the current Device, wired to this view. */
+  private _newSurface(canvas: HTMLCanvasElement): Surface {
+    const s = new Surface(this.device, canvas, this.metrics, this.stats.counters);
+    s.background = this._theme.background;
+    s.gamma = this._theme.gamma;
+    s.onRestored = () => {
+      this._passEmit('contextrestored', '');
+      this._dirty.front.flags |= DIRTY_ALL | DIRTY_SIZE | DIRTY_SCROLLBARS;
+      this.scheduler.request(this);
+    };
+    s.onLost = () => {
+      this._passEmit('contextlost', '');
+      const d = this.device as GpuDevice;
+      const factory = this.state.facet(canvas2dRenderer);
+      if (d.failed && factory !== null) this._fallBack((d.fallback ??= factory({ shared: d.shared })));
+    };
+    return s;
+  }
+
+  /**
+   * @cold Repeated context losses (§7.6.4): moves to the Canvas2D renderer. A private canvas has a
+   * WebGL context for good, so it is replaced; shared 'copy' Surfaces already draw into a 2D one.
+   */
+  private _fallBack(device: RenderDevice): void {
+    const old = this.surface;
+    let canvas = this.canvas;
+    if (!old.device.shared) {
+      canvas = document.createElement('canvas');
+      canvas.style.cssText = old.canvas.style.cssText;
+      old.canvas.replaceWith(canvas);
+    }
+    this._dropGraph();
+    old.destroy();
+    const self = this as { device: RenderDevice; surface: Surface; canvas: HTMLCanvasElement; capabilities: { gpuPasses: boolean } };
+    self.device = device;
+    self.canvas = canvas;
+    self.capabilities = { gpuPasses: false };
+    (this as { _budget: FrameBudgetGroup })._budget = device;
+    self.surface = this._newSurface(canvas);
+    this._dirty.front.flags |= DIRTY_ALL | DIRTY_SIZE | DIRTY_SCROLLBARS;
+    this.scheduler.request(this);
   }
 
   /** Asks for a frame (for example after changing something the view reads). */
@@ -848,7 +894,8 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** Shows or hides the stats overlay (per-stage frame timings and counters). */
   setStatsOverlay(on: boolean): void {
-    if (on && !this._overlay) this._overlay = new StatsOverlay(this.dom, this.stats);
+    const make = this.state.facet(statsOverlayView);
+    if (on && !this._overlay && make) this._overlay = make(this.dom, this.stats);
     else if (!on && this._overlay) {
       this._overlay.destroy();
       this._overlay = null;
