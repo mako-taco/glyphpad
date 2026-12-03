@@ -90,6 +90,14 @@
       "development": "./dist/lang-lezer.dev.js",
       "default": "./dist/lang-lezer.js"
     },
+    "./lang-textmate": {
+      "types": "./dist/types/lang-textmate.d.ts",
+      "bench": "./dist/lang-textmate.bench.js",
+      "development": "./dist/lang-textmate.dev.js",
+      "default": "./dist/lang-textmate.js"
+    },
+    "./lang-textmate.worker.js": "./dist/lang-textmate.worker.js",
+    "./onig.wasm": "./dist/onig.wasm",
     "./themes/dark": {
       "types": "./dist/types/themes/dark.d.ts",
       "bench": "./dist/themes/dark.bench.js",
@@ -129,10 +137,17 @@
     "basic-setup",
     "highlight",
     "lang-lezer",
+    "lang-textmate",
     "themes/dark",
     "themes/light",
     "announce"
   ],
+  "workerEntries": [
+    "lang-textmate.worker"
+  ],
+  "distFiles": {
+    "onig.wasm": "vscode-oniguruma/release/onig.wasm"
+  },
   "peerDependencies": {
     "@lezer/common": "^1.2.0",
     "@lezer/highlight": "^1.2.0"
@@ -149,6 +164,9 @@
     "@lezer/common": "^1.5.7",
     "@lezer/highlight": "^1.2.5",
     "@lezer/javascript": "^1.5.7",
-    "@lezer/lr": "^1.4.13"
+    "@lezer/lr": "^1.4.13",
+    "tm-grammars": "^1.32.22",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.0"
   }
 }

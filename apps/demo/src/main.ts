@@ -1,11 +1,12 @@
 import { basicSetup } from '../../../packages/core/src/basic-setup.js';
 import { Compartment, EditorState, EditorView, darkTheme, lightTheme, type Extension } from '../../../packages/core/src/index.js';
 import { lezer } from '../../../packages/core/src/lang-lezer.js';
+import { textmate } from '../../../packages/core/src/lang-textmate.js';
 import { dark as darkSyntax } from '../../../packages/core/src/themes/dark.js';
 import { light as lightSyntax } from '../../../packages/core/src/themes/light.js';
 import { parser as jsParser } from '@lezer/javascript';
 import { motionBlur } from '../../../packages/motion-blur/src/index.js';
-import { largeScript, longLine, manyLines, sampleDoc } from './docs.js';
+import { largeScript, longLine, manyLines, pythonSample, sampleDoc } from './docs.js';
 import { Shell } from './keymap/shell.js';
 import { breakpoints, trailingWhitespace, wordInfo } from './showcase.js';
 import { MetricsRecorder } from './metrics/recorder.js';
@@ -34,16 +35,24 @@ const hoverBox = $<HTMLInputElement>('hover');
 const syntaxColors = new Compartment();
 const typescript = lezer({ parser: jsParser.configure({ dialect: 'ts' }), name: 'typescript', lineComment: '//' });
 const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '//' });
+// A TextMate grammar in a worker (glyphpad/lang-textmate); the build copies the worker, WASM and grammar beside the page.
+const python = textmate({
+  scopeName: 'source.python',
+  grammar: () => fetch(new URL('grammars/python.json', document.baseURI)).then((r) => r.json() as Promise<object>),
+  workerUrl: new URL('textmate.worker.js', document.baseURI),
+  wasmUrl: new URL('onig.wasm', document.baseURI),
+});
 const status = $<HTMLSpanElement>('status');
 const shell = new Shell($<HTMLSpanElement>('keys-status'));
 
 const docs: Record<string, () => string> = {
   sample: sampleDoc,
   script: () => largeScript(10 * 1024 * 1024),
+  python: pythonSample,
   lines: () => manyLines(1_000_000),
   long: () => longLine(5 * 1024 * 1024),
 };
-const languages: Record<string, Extension> = { sample: typescript, script: javascript };
+const languages: Record<string, Extension> = { sample: typescript, script: javascript, python };
 const cache = new Map<string, EditorState>();
 
 function stateFor(key: string): EditorState {

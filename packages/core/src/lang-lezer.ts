@@ -298,7 +298,7 @@ export const tagScopes: readonly (readonly [Tag, string])[] = [
   [t.keyword, 'keyword'],
   [t.self, 'keyword.self'],
   [t.modifier, 'keyword.modifier'],
-  [t.operatorKeyword, 'keyword.operator'],
+  [t.operatorKeyword, 'keyword.operator.word'],
   [t.controlKeyword, 'keyword.control'],
   [t.definitionKeyword, 'keyword.definition'],
   [t.moduleKeyword, 'keyword.module'],

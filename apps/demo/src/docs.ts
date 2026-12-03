@@ -89,3 +89,36 @@ export function largeScript(bytes: number): string {
   }
   return parts.join('\n');
 }
+
+/** A Python sample, highlighted by a TextMate grammar in the demo. */
+export function pythonSample(): string {
+  return `"""A small inventory model, highlighted by the TextMate Python grammar."""
+from dataclasses import dataclass, field
+import re
+
+PATTERN = re.compile(r"^(?P<sku>[A-Z]{3})-(\\d+)$")
+
+
+@dataclass
+class Item:
+    sku: str
+    price: float = 0.0
+    tags: list[str] = field(default_factory=list)
+
+    def matches(self, query: str) -> bool:
+        # Case-insensitive match on the SKU or any tag.
+        q = query.lower()
+        return q in self.sku.lower() or any(q in t for t in self.tags)
+
+
+def total(items: list[Item], tax: float = 0.2) -> float:
+    """Sum of prices, with tax."""
+    subtotal = sum(i.price for i in items if i.price > 0)
+    return round(subtotal * (1 + tax), 2)
+
+
+if __name__ == "__main__":
+    stock = [Item("ABC-1", 9.5, ["red"]), Item("XYZ-22", 3)]
+    print(f"{len(stock)} items, total {total(stock):.2f}\\n")
+`;
+}

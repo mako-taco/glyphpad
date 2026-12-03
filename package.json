@@ -82,6 +82,20 @@
       "limit": "15 KB"
     },
     {
+      "name": "glyphpad/lang-textmate (main-thread side)",
+      "path": "packages/core/dist/lang-textmate.js",
+      "ignore": [
+        "glyphpad",
+        "glyphpad/highlight"
+      ],
+      "limit": "2 KB"
+    },
+    {
+      "name": "glyphpad/lang-textmate worker (vscode-textmate, without the WASM)",
+      "path": "packages/core/dist/lang-textmate.worker.js",
+      "limit": "30 KB"
+    },
+    {
       "name": "glyphpad/themes/dark",
       "path": "packages/core/dist/themes/dark.js",
       "ignore": [
