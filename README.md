@@ -2,6 +2,11 @@
 
 A framework-agnostic TypeScript library for high-performance code editing, rendered on a WebGL2 canvas over a fixed-width monospace grid. Pre-alpha: milestones M0 (foundations and spikes), M1 (model and data containers) and M1b (extensions, history and headless commands) are in progress.
 
+## Plans
+
+- [Design and milestone plan](docs/plan.md)
+- [Benchmark and stress-test plan](docs/benchmark-plan.md)
+
 ## Layout
 
 | Path | Contents |
