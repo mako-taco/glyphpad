@@ -346,7 +346,7 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false, renderer, noWebgl2 = false }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses, wheelZoom = false, renderer, noWebgl2 = false, sharedOptions = {} }) {
     await fontReady;
     // The Canvas2D renderer has no GL context to spy on.
     if (renderer === 'canvas2d' || noWebgl2) spy = false;
@@ -356,7 +356,7 @@ const api = {
     if (!spy) spies.push(null);
     let gpu;
     if (shared === true) {
-      api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap() });
+      api.sharedDevice ??= GpuDevice.create({ shared: true, wrapContext: wrap(), ...sharedOptions });
       gpu = api.sharedDevice;
     }
     const compartment = new Compartment();
@@ -645,6 +645,43 @@ const api = {
     views[i].on('contextrestored', () => c.restored++);
   },
   contextEvents: {},
+  /** How many different Devices the views `ids` render on. */
+  deviceCount(ids) {
+    return new Set(ids.map((i) => views[i].device)).size;
+  },
+  /** `GpuDevice.create` with a group returns the group's live Device. */
+  groupShares() {
+    const a = GpuDevice.create({ group: 'g' });
+    const b = GpuDevice.create({ group: 'g' });
+    const c = GpuDevice.create({ group: 'h' });
+    const ok = a === b && a !== c;
+    a.destroy();
+    c.destroy();
+    return ok && GpuDevice.create({ group: 'g' }) !== a;
+  },
+  /**
+   * Restores the lost context and counts, per frame of the test clock, how many of the views `ids` re-laid
+   * out after the restore in that frame (§7.6.4: restores spread over frames under the device budget).
+   */
+  async restoreAndTrack(ids) {
+    const lost = views[ids[0]].device;
+    api.loseExt.restoreContext();
+    for (let k = 0; k < 200 && lost.lost; k++) await new Promise((r) => setTimeout(r, 10));
+    const pending = new Set(ids.filter((i) => views[i].surface.restored));
+    const counts = [];
+    for (let k = 0; k < 300 && pending.size > 0; k++) {
+      clock.step();
+      let n = 0;
+      for (const i of pending) {
+        if (!views[i].surface.restored) {
+          pending.delete(i);
+          n++;
+        }
+      }
+      counts.push(n);
+    }
+    return { counts, left: pending.size };
+  },
   sameDevice(a, b) {
     return views[a].device === views[b].device;
   },

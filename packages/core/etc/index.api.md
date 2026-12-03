@@ -1233,6 +1233,8 @@ export class GpuDevice implements RenderDevice {
     static create(options?: GpuDeviceOptions): GpuDevice;
     destroy(): void;
     // (undocumented)
+    _destroyed: boolean;
+    // (undocumented)
     _detach(surface: Surface): void;
     failed: boolean;
     // (undocumented)
@@ -1251,6 +1253,7 @@ export class GpuDevice implements RenderDevice {
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
+    _room(): GpuDevice;
     // (undocumented)
     readonly shared: boolean;
     // (undocumented)
@@ -1271,7 +1274,9 @@ export class GpuDevice implements RenderDevice {
 // @public (undocumented)
 export interface GpuDeviceOptions {
     budgetMs?: number;
+    group?: string;
     maxAtlasPages?: number;
+    maxSurfacesPerDevice?: number;
     presentation?: 'copy';
     shared?: boolean;
     wrapContext?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext;
@@ -2062,6 +2067,7 @@ export interface RenderDevice extends FrameBudgetGroup {
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
+    _room(): RenderDevice;
     // (undocumented)
     readonly stats: {
         contextLosses: number;

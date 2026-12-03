@@ -31,6 +31,7 @@ export class Canvas2DDevice implements RenderDevice {
     // (undocumented)
     releaseAtlas(atlas: GlyphAtlas): void;
     render(surface: Surface): void;
+    _room(): Canvas2DDevice;
     // (undocumented)
     readonly shared: boolean;
     // (undocumented)
@@ -52,6 +53,7 @@ export class Canvas2DDevice implements RenderDevice {
 export interface Canvas2DDeviceOptions {
     budgetMs?: number;
     maxAtlasPages?: number;
+    maxSurfacesPerDevice?: number;
     shared?: boolean;
 }
 

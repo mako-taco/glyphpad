@@ -21,6 +21,13 @@ export interface GpuDeviceOptions {
   budgetMs?: number;
   /** Glyph atlas page cap (default 4 private, 8 shared). */
   maxAtlasPages?: number;
+  /**
+   * Surfaces per shared Device (default 64, §7.6.4). A view given a full Device moves to another
+   * one made with the same options, so one context loss reaches at most this many editors.
+   */
+  maxSurfacesPerDevice?: number;
+  /** `create` returns the live Device of this group in the page, so groups shard a page's editors. */
+  group?: string;
   /** Wraps the context, e.g. with the GL spy of the benchmark hooks. */
   wrapContext?: (gl: WebGL2RenderingContext) => WebGL2RenderingContext;
 }
@@ -73,6 +80,8 @@ function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgr
   return program;
 }
 
+const groups = new Map<string, GpuDevice>();
+
 export class GpuDevice implements RenderDevice {
   /** Which renderer this Device is (`Canvas2DDevice` is `'canvas2d'`). */
   readonly kind = 'webgl2' as const;
@@ -102,7 +111,10 @@ export class GpuDevice implements RenderDevice {
   private readonly _atlases = new Map<string, GlyphAtlas>();
   private _glyph!: GlyphProgram;
   private _rect!: RectProgram;
-  private _destroyed = false;
+  _destroyed = false;
+  private readonly _options: GpuDeviceOptions;
+  /** The Device that takes Surfaces past `maxSurfacesPerDevice`. */
+  private _next: GpuDevice | null = null;
   /** Program bound by the last draw; re-applied at every Surface boundary (§7.6.4). */
   private _current: WebGLProgram | null = null;
   private readonly _uniforms = new Float32Array(4);
@@ -114,6 +126,7 @@ export class GpuDevice implements RenderDevice {
     this.budgetMs = options.budgetMs ?? 6;
     this.maxAtlasPages = options.maxAtlasPages ?? (shared ? 8 : 4);
     this._wrap = options.wrapContext ?? null;
+    this._options = options;
     const gl = canvas.getContext('webgl2', CONTEXT_ATTRS) as WebGL2RenderingContext | null;
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = this._wrap ? this._wrap(gl) : gl;
@@ -127,8 +140,20 @@ export class GpuDevice implements RenderDevice {
 
   /** @cold A shared Device for many editors (plan §7.6.2). Refcounted: destroyed after its last Surface. */
   static create(options: GpuDeviceOptions = {}): GpuDevice {
+    const g = options.group;
+    const live = g === undefined ? undefined : groups.get(g);
+    if (live && !live._destroyed) return live;
     const canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
-    return new GpuDevice(canvas, options.shared ?? true, { ...options });
+    const d = new GpuDevice(canvas, options.shared ?? true, { ...options, group: undefined });
+    if (g !== undefined) groups.set(g, d);
+    return d;
+  }
+
+  /** @cold This Device, or the next one when this one has `maxSurfacesPerDevice` Surfaces. */
+  _room(): GpuDevice {
+    if (!this.shared || this.surfaces.length < (this._options.maxSurfacesPerDevice ?? 64)) return this;
+    if (this._next === null || this._next._destroyed) this._next = GpuDevice.create(this._options);
+    return this._next._room();
   }
 
   /** @cold The private Device of one editor: its canvas is the Surface's canvas. */
