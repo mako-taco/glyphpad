@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/overlay":"/packages/core/dist/overlay.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/canvas2d":"/packages/core/dist/canvas2d.bench.js","glyphpad/stats":"/packages/core/dist/stats.bench.js","glyphpad/overlay":"/packages/core/dist/overlay.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","glyphpad/fold":"/packages/core/dist/fold.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -553,31 +553,30 @@ const tests: Record<string, () => Promise<void>> = {
   },
 
   async scrollJumps() {
-    // A programmatic scroll of many lines cuts to near the target and eases the last 4 frames, so the
-    // blur follows real motion; the cut itself isn't counted as motion.
+    // A programmatic scroll of many lines (cmd+up/down) cuts to near the target and eases the last
+    // 4 frames; none of it is reported as motion, so the motion blur stays off.
     const ctx = await open(1);
     const doc = `${lines(2000)}\n${'x'.repeat(4000)}`;
     const v = await t(ctx, 'create', { doc, width: 560, height: 300, effects: { blur: true } });
     const { lineH, maxScrollTop } = await t(ctx, 'info', v);
+    type F = { top: number; left: number; vx: number; vy: number; passes: number };
+    const still = (fs: F[]) => fs.every((f) => f.vx === 0 && f.vy === 0 && f.passes === 0);
     const target = Math.min(maxScrollTop, 500 * lineH);
-    let fs = await t(ctx, 'scrollJump', v, target, 30);
-    const done = fs.findIndex((f: { top: number }) => f.top === target);
-    const monotonic = fs.every((f: { top: number }, k: number) => k === 0 || f.top >= fs[k - 1]!.top);
-    check(fs[0].top < target && target - fs[0].top <= 150 && monotonic, `jump didn't ease its end: ${JSON.stringify(fs.slice(0, 4))}`);
-    check(done > 0 && done <= 6 && fs.some((f: { passes: number }) => f.passes > 0), `jump: done at frame ${done}, ${JSON.stringify(fs.slice(0, 8))}`);
-    check(fs[0].vy < 5000, `cut counted as motion: ${fs[0].vy}`);
-    const peak = Math.max(...fs.map((f: { vy: number }) => f.vy));
+    let fs: F[] = await t(ctx, 'scrollJump', v, target, 30);
+    const done = fs.findIndex((f) => f.top === target);
+    const monotonic = fs.every((f, k) => k === 0 || f.top >= fs[k - 1]!.top);
+    check(fs[0]!.top < target && target - fs[0]!.top <= 150 && monotonic && done > 0 && done <= 6, `jump didn't ease its end: ${JSON.stringify(fs.slice(0, 8))}`);
+    check(still(fs), `jump reported motion or blurred: ${JSON.stringify(fs.slice(0, 8))}`);
     await t(ctx, 'settle');
-    // Far on both axes (cmd+down to the end of a long line): only the vertical eases, so the blur
-    // runs vertically, not diagonally; the horizontal cuts and isn't counted as motion.
+    // Far on both axes (cmd+down to the end of a long line): the horizontal cuts, the vertical eases.
     fs = await t(ctx, 'scrollJump', v, 0, 30, 2000);
-    check(fs[0].left === 2000 && fs.every((f: { vx: number }) => f.vx === 0) && fs.some((f: { vy: number }) => f.vy < 0), `diagonal jump: ${JSON.stringify(fs.slice(0, 3))}`);
+    check(fs[0]!.left === 2000 && fs[0]!.top > 0 && fs.at(-1)!.top === 0 && still(fs), `diagonal jump: ${JSON.stringify(fs.slice(0, 6))}`);
     await t(ctx, 'settle');
-    // A one-line scroll moves directly, as before.
+    // A one-line scroll moves directly and still counts as motion.
     const top = (await t(ctx, 'info', v)).scrollTop;
     fs = await t(ctx, 'scrollJump', v, top + lineH, 1);
-    check(fs[0].top === top + lineH && fs[0].vy > 0, `one-line scroll: ${JSON.stringify(fs)}`);
-    console.log(`    eased end: ${done + 1} frames, peak ${peak.toFixed(0)} px/s`);
+    check(fs[0]!.top === top + lineH && fs[0]!.vy > 0, `one-line scroll: ${JSON.stringify(fs)}`);
+    console.log(`    eased end: ${done + 1} frames at 0 px/s, no blur`);
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },
@@ -1750,6 +1749,37 @@ const tests: Record<string, () => Promise<void>> = {
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();
     }
+  },
+
+  async folding() {
+    // §8.9, §9.3: folds hide whole lines; rows, coordinates and hit testing skip them; edits map folds.
+    const doc = ['function f(a) {', '  if (a) {', '    return 1;', '  }', '  return 2;', '}', 'f(1);', 'f(2);'].join('\n');
+    const ctx = await open(1);
+    const v = await t(ctx, 'create', { doc, width: 420, height: 180, ext: ['sink', 'lines', 'fold'] });
+    await t(ctx, 'setSel', v, [[doc.indexOf('if')]]);
+    check(await t(ctx, 'exec', v, 'fold.toggle'), 'fold.toggle failed');
+    const info = (line: number) => ctx.page.evaluate(([k, l]) => (window as any).t.rowInfo(k, l), [v, line]);
+    const at6 = await info(6);
+    check(at6.row === 5, `line 6 at row ${at6.row}, want 5 (line 2 hidden)`);
+    check(at6.back === 6 && Math.abs(at6.top - 5 * at6.lineH) < 0.01, `row mapping ${JSON.stringify(at6)}`);
+    check((await info(2)).row === 2, 'a hidden line maps to the next visible row');
+    const pos = await ctx.page.evaluate(([k, y]) => (window as any).t.posAt(k, 200, y), [v, 5.5 * at6.lineH]);
+    check(pos === doc.indexOf('f(1);') + 5, `hit test below the fold gave ${pos}`);
+    let err = await golden(ctx, 'fold-dpr1', await shot(ctx, v));
+    check(!err, err);
+    // An edit above the fold keeps it folded and moves it.
+    await t(ctx, 'edit', v, 0, 0, '// x\n');
+    check((await info(7)).row === 6, `after an edit above, line 7 at row ${(await info(7)).row}`);
+    // A cursor moved into the hidden lines unfolds them.
+    await t(ctx, 'setSel', v, [[doc.indexOf('return 1') + 10]]);
+    check((await info(7)).row === 7, 'cursor inside the fold did not unfold it');
+    check(await t(ctx, 'exec', v, 'fold.foldAll'), 'fold.foldAll failed');
+    check((await info(7)).row === 3, `foldAll: line 7 at row ${(await info(7)).row}`);
+    check(await t(ctx, 'exec', v, 'fold.unfoldAll'), 'fold.unfoldAll failed');
+    check((await info(7)).row === 7, 'unfoldAll');
+    check((await t(ctx, 'extLog')).errors.length === 0, `exception sink: ${JSON.stringify((await t(ctx, 'extLog')).errors)}`);
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
   },
 
   async closeBracketsTyping() {

@@ -128,6 +128,12 @@
       "development": "./dist/themes/light.dev.js",
       "default": "./dist/themes/light.js"
     },
+    "./fold": {
+      "types": "./dist/types/fold.d.ts",
+      "bench": "./dist/fold.bench.js",
+      "development": "./dist/fold.dev.js",
+      "default": "./dist/fold.js"
+    },
     "./announce": {
       "types": "./dist/types/announce.d.ts",
       "bench": "./dist/announce.bench.js",
@@ -161,7 +167,8 @@
     "lang-textmate",
     "themes/dark",
     "themes/light",
-    "announce"
+    "announce",
+    "fold"
   ],
   "workerEntries": [
     "lang-textmate.worker"
