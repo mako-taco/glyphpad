@@ -15,7 +15,7 @@ import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 // Syntax highlighting (M7): subpath bundles and Lezer through the page's import map.
-import { lezer, syntaxTree } from 'glyphpad/lang-lezer';
+import { language, lezer, lezerBracketMatch, syntaxTree } from 'glyphpad/lang-lezer';
 import { textmate, textmatePlugin } from 'glyphpad/lang-textmate';
 import { canvas2d } from 'glyphpad/canvas2d';
 import { OverlayDevice } from 'glyphpad/overlay';
@@ -99,6 +99,12 @@ function probePlugin(opts = {}) {
 }
 
 const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '//' });
+const javascriptWorker = lezer({
+  parser: jsParser,
+  name: 'javascript',
+  lineComment: '//',
+  worker: () => new Worker('/tests/browser/out/lezer.worker.js', { type: 'module' }),
+});
 
 /** Extension-API extensions by name, for `create({ ext })`. */
 const python = textmate({
@@ -110,6 +116,7 @@ const python = textmate({
 
 const EXT = {
   js: () => javascript,
+  jsWorker: () => javascriptWorker,
   python: () => python,
   /** One line per style, then styles mixed inside a line (§6.1). */
   fontStyles: () =>
@@ -431,6 +438,22 @@ const api = {
     const s = v.surface;
     const m = v.metrics;
     return { x: r.left + (s.gutterX + (col + 0.5) * m.cellW) / m.dpr, y: r.top + (s.textY + (line + 0.5) * m.lineH - v.scrollTop * m.dpr) / m.dpr };
+  },
+  /** Waits (real time) until the Lezer worker's tokens for the current document are drawn. */
+  async lezerWorkerTokens(i) {
+    for (let k = 0; k < 200; k++) {
+      const state = views[i].state;
+      const cx = state.field(state.facet(language)[0].field);
+      if (cx.bracketsExact) {
+        settle();
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
+  },
+  bracketMatch(i, pos) {
+    return lezerBracketMatch(views[i].state, pos);
   },
   /** Waits (real time) until the TextMate worker's tokens for document version `version` are drawn. */
   async tmTokens(i, version) {

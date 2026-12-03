@@ -108,6 +108,12 @@
       "development": "./dist/lang-lezer.dev.js",
       "default": "./dist/lang-lezer.js"
     },
+    "./lang-lezer-worker": {
+      "types": "./dist/types/lang-lezer-worker.d.ts",
+      "bench": "./dist/lang-lezer-worker.bench.js",
+      "development": "./dist/lang-lezer-worker.dev.js",
+      "default": "./dist/lang-lezer-worker.js"
+    },
     "./lang-textmate": {
       "types": "./dist/types/lang-textmate.d.ts",
       "bench": "./dist/lang-textmate.bench.js",
@@ -164,6 +170,7 @@
     "basic-setup",
     "highlight",
     "lang-lezer",
+    "lang-lezer-worker",
     "lang-textmate",
     "themes/dark",
     "themes/light",

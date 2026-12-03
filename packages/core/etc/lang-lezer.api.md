@@ -36,7 +36,24 @@ export interface LezerConfig {
     readonly name?: string;
     // (undocumented)
     readonly parser: Parser;
+    readonly worker?: () => LezerWorkerLike;
 }
+
+// @public
+export type LezerFromWorker = {
+    type: 'tokens';
+    version: number;
+    from: number;
+    to: number;
+    data: Uint32Array;
+    scopeFirst: number;
+    scopeNames: string[];
+    brackets: Int32Array;
+    provisional: boolean;
+} | {
+    type: 'error';
+    message: string;
+};
 
 // @public
 export function lezerIndentation(state: EditorState, pos: number, empty: boolean): number | null;
@@ -49,10 +66,50 @@ export class LezerLanguage {
     readonly extension: Extension;
     // (undocumented)
     readonly field: StateField<ParseContext>;
+    readonly inWorker: boolean;
     // (undocumented)
     readonly name: string;
     // (undocumented)
     readonly parser: Parser;
+}
+
+// @public
+export type LezerToWorker = {
+    type: 'init';
+    text: string;
+}
+/**
+* One transaction's changes, as `iterChanges` visits them: (fromA, toA, fromB, toB) per change in
+* `ranges`, and the inserted text of each in `inserted`. The document is now at `version`.
+*/
+| {
+    type: 'edit';
+    version: number;
+    ranges: number[];
+    inserted: string[];
+}
+/** The main thread shows `[from, to)`: send its tokens once parsed at `version`. */
+| {
+    type: 'want';
+    version: number;
+    from: number;
+    to: number;
+};
+
+// @public
+export interface LezerWorkerLike {
+    // (undocumented)
+    addEventListener(type: 'message', listener: (e: {
+        data: LezerFromWorker;
+    }) => void): void;
+    // (undocumented)
+    postMessage(msg: LezerToWorker, transfer?: Transferable[]): void;
+    // (undocumented)
+    removeEventListener(type: 'message', listener: (e: {
+        data: LezerFromWorker;
+    }) => void): void;
+    // (undocumented)
+    terminate(): void;
 }
 
 export { NodeProp }
@@ -61,7 +118,15 @@ export { NodeProp }
 export class ParseContext {
     // @internal
     constructor(parser: Parser, doc: TextBuffer, _fragments: readonly TreeFragment[], tree: Tree, viewportTo: number);
+    brackets: Int32Array | null;
+    // (undocumented)
+    bracketsExact: boolean;
+    // (undocumented)
+    bracketsFrom: number;
+    // (undocumented)
+    bracketsTo: number;
     changes(changes: ChangeSet, doc: TextBuffer): ParseContext;
+    static clock: () => number;
     // (undocumented)
     readonly doc: TextBuffer;
     get done(): boolean;
@@ -71,7 +136,8 @@ export class ParseContext {
     tree: Tree;
     treeLen: number;
     viewportTo: number;
-    work(until: number, upto: number): boolean;
+    withRanges(ranges: readonly ChangedRange[], doc: TextBuffer, viewportTo: number): ParseContext;
+    work(until: number, upto: number, keepInFlight?: boolean): boolean;
 }
 
 // @public
