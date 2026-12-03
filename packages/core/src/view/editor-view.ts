@@ -278,13 +278,9 @@ export class EditorView implements FrameClient, IdleTask {
   private _animStart = 0;
   /** Duration of the running animation: SMOOTH_MS for the wheel, JUMP_MS for a jump. */
   private _animMs = SMOOTH_MS;
-  /** A jump's animation starts on the next frame's clock. */
-  private _animStartPending = false;
   private _scrollJump: ScrollJump = 'instant';
-  /** The scroll position was cut to (_cutTop, _cutLeft) since the last frame: that isn't motion. */
+  /** The scroll position was cut to (_fromTop, _fromLeft) since the last frame: that isn't motion. */
   private _cut = false;
-  private _cutTop = 0;
-  private _cutLeft = 0;
   private _fromTop = 0;
   private _fromLeft = 0;
   private _toTop = 0;
@@ -742,42 +738,31 @@ export class EditorView implements FrameClient, IdleTask {
 
   /** Moves the scroll position (device px) for scrollTo and scrollIntoView, as `ScrollJump` says. */
   private _scrollJumpTo(top: number, left: number): void {
-    const m = this.metrics;
-    const s = this.surface;
     top = this._clampTop(top);
     left = this._clampLeft(left);
-    const dy = top - this._top;
-    const dx = left - this._left;
-    const mode = this._scrollJump === 'animate' && this._reducedMotion ? 'snap' : this._scrollJump;
+    const lh = this.metrics.lineH;
+    let mode = this._scrollJump;
     // A line or less (arrow keys, typing at the edge) moves as before, in every mode.
-    const far = dy > m.lineH || dy < -m.lineH || dx > m.lineH || dx < -m.lineH;
-    this._animating = false;
-    if (!far || mode === 'instant') {
-      this._top = top;
-      this._left = left;
-    } else if (mode === 'snap') {
-      this._top = this._cutTop = top;
-      this._left = this._cutLeft = left;
-      this._cut = true;
-    } else {
-      // Cut to within JUMP_TAIL of the text area from the target, then ease the rest.
-      const tailY = s.textH * JUMP_TAIL;
-      const tailX = s.textW * JUMP_TAIL;
-      const fromTop = dy > tailY ? top - tailY : dy < -tailY ? top + tailY : this._top;
-      const fromLeft = dx > tailX ? left - tailX : dx < -tailX ? left + tailX : this._left;
-      if (fromTop !== this._top || fromLeft !== this._left) {
-        this._cutTop = fromTop;
-        this._cutLeft = fromLeft;
-        this._cut = true;
-      }
-      this._top = this._fromTop = fromTop;
-      this._left = this._fromLeft = fromLeft;
+    if (Math.abs(top - this._top) <= lh && Math.abs(left - this._left) <= lh) mode = 'instant';
+    else if (mode === 'animate' && this._reducedMotion) mode = 'snap';
+    this._animating = mode === 'animate';
+    if (mode !== 'instant') {
+      // Cut to the target ('snap') or to within JUMP_TAIL of the text area from it ('animate', which
+      // eases the rest); the frame measures motion from where the cut lands.
+      const tail = this._animating ? JUMP_TAIL : 0;
+      const ty = this.surface.textH * tail;
+      const tx = this.surface.textW * tail;
       this._toTop = top;
       this._toLeft = left;
+      top = this._fromTop = Math.min(top + ty, Math.max(top - ty, this._top));
+      left = this._fromLeft = Math.min(left + tx, Math.max(left - tx, this._left));
+      this._cut = true;
       this._animMs = JUMP_MS;
-      this._animStartPending = true;
-      this._animating = true;
+      // Starts on the next frame's clock.
+      this._animStart = -1;
     }
+    this._top = top;
+    this._left = left;
     this._dirty.front.flags |= DIRTY_VIEWPORT;
     this.scheduler.request(this);
   }
@@ -1409,8 +1394,8 @@ export class EditorView implements FrameClient, IdleTask {
     if (this._cut) {
       // A scroll jump cut the position: measure motion from where the cut landed, and start from rest.
       this._cut = false;
-      this._prevScrollX = this._cutLeft / m.dpr;
-      this._prevScrollY = this._cutTop / m.dpr;
+      this._prevScrollX = this._fromLeft / m.dpr;
+      this._prevScrollY = this._fromTop / m.dpr;
       v[0] = v[1] = 0;
     }
     const dx = sx - this._prevScrollX;
@@ -1498,18 +1483,14 @@ export class EditorView implements FrameClient, IdleTask {
         const dt = time - this._lastSample;
         this._animStart = time - (dt > 0 && dt < SMOOTH_MS ? dt : FRAME_MS);
         this._animMs = SMOOTH_MS;
-        this._animStartPending = false;
         this._animating = true;
       }
       this._wheelX = this._wheelY = this._wheelSmoothX = this._wheelSmoothY = 0;
     }
     this._lastSample = time;
     if (this._animating) {
-      if (this._animStartPending) {
-        // A jump starts one frame back, so its first frame already moves (as the wheel's does).
-        this._animStartPending = false;
-        this._animStart = time - FRAME_MS;
-      }
+      // A jump starts one frame back, so its first frame already moves (as the wheel's does).
+      if (this._animStart === -1) this._animStart = time - FRAME_MS;
       const k = (time - this._animStart) / this._animMs;
       const e = easeOut(k);
       this._top = this._fromTop + (this._toTop - this._fromTop) * e;
