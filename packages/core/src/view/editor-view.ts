@@ -281,6 +281,10 @@ export class EditorView implements FrameClient, IdleTask {
   private _scrollJump: ScrollJump = 'instant';
   /** The scroll position was cut to (_fromTop, _fromLeft) since the last frame: that isn't motion. */
   private _cut = false;
+  /** An animated jump's progress, 0–1, or -1: its thumbs glide from (_jumpTop, _jumpLeft) to the target. */
+  private _jumpE = -1;
+  private _jumpTop = 0;
+  private _jumpLeft = 0;
   private _fromTop = 0;
   private _fromLeft = 0;
   private _toTop = 0;
@@ -756,6 +760,8 @@ export class EditorView implements FrameClient, IdleTask {
       const tx = Math.abs(top - this._top) > lh ? 0 : this.surface.textW * tail;
       this._toTop = top;
       this._toLeft = left;
+      this._jumpTop = this._top;
+      this._jumpLeft = this._left;
       top = this._fromTop = Math.min(top + ty, Math.max(top - ty, this._top));
       left = this._fromLeft = Math.min(left + tx, Math.max(left - tx, this._left));
       this._cut = true;
@@ -1102,13 +1108,15 @@ export class EditorView implements FrameClient, IdleTask {
     const s = this.surface;
     const sb = Math.round(this._sbCss * this.metrics.dpr);
     const minThumb = this._minThumbCss * this.metrics.dpr;
+    // During an animated jump the thumbs glide the whole way while the text cuts and eases its end.
+    const e = this._jumpE;
     if (axis === DRAG_V) {
       const track = s.height - (this._maxLeft() > 0 ? sb : 0);
-      thumbGeometry(track, s.textH, this._contentH(), this._top, minThumb);
+      thumbGeometry(track, s.textH, this._contentH(), e < 0 ? this._top : this._jumpTop + (this._toTop - this._jumpTop) * e, minThumb);
       return track;
     }
     const track = s.width - (this._maxTop() > 0 ? sb : 0);
-    thumbGeometry(track, s.textW, this._contentW(), this._left, minThumb);
+    thumbGeometry(track, s.textW, this._contentW(), e < 0 ? this._left : this._jumpLeft + (this._toLeft - this._jumpLeft) * e, minThumb);
     return track;
   }
 
@@ -1498,7 +1506,8 @@ export class EditorView implements FrameClient, IdleTask {
       this._top = this._fromTop + (this._toTop - this._fromTop) * e;
       this._left = this._fromLeft + (this._toLeft - this._fromLeft) * e;
       if (k >= 1) this._animating = false;
-    }
+      this._jumpE = this._animating && this._animMs === JUMP_MS ? e : -1;
+    } else this._jumpE = -1;
     if (this._mouse.active) this._mouse.sample(time);
     if (this._dragPending) {
       this._dragPending = false;
