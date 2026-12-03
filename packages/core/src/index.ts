@@ -118,7 +118,7 @@ export {
 export type { PassStat } from './gpu/graph.js';
 
 // View (plan §9.5, §9.6)
-export { EditorView, type ContextMenuListener, type EditorViewConfig, type FrameHold, type ScrollbarOptions, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
+export { EditorView, type ContextMenuListener, type EditorViewConfig, type FrameHold, type ScrollbarOptions, statsOverlayView, type StatsOverlayFactory, type ViewEvent, type ViewListener, type WheelOptions } from './view/editor-view.js';
 export { classRunAt, extendByUnit, type ContextMenuInfo, type MouseOptions } from './view/mouse.js';
 export { CLIPBOARD_MIME, copyLinesPayload, copyPayload, cutSpec, pasteSpec, readPayload, type ClipboardPayload } from './view/clipboard.js';
 export { contextKey, ContextKeys, detectPlatform, type ContextKeyInfo, type ContextKeySpec, type ContextKeyType, type ContextListener, type ContextValue } from './view/context-keys.js';

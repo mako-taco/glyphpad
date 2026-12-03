@@ -1,6 +1,6 @@
-import { COUNTER_NAMES, FRAME_BUDGET_MS, FrameStats, STAGE_COUNT, STAGE_NAMES } from '../frame/stats.js';
+import { COUNTER_NAMES, type Extension, FRAME_BUDGET_MS, FrameStats, STAGE_COUNT, STAGE_NAMES, statsOverlayView } from './index.js';
 
-// Stats overlay (plan §3.1 instrumentation): per-stage timings of the last 240 frames as stacked
+// glyphpad/stats: the stats overlay (plan §3.1 instrumentation): per-stage timings of the last 240 frames as stacked
 // bars, with p50/p95 and the last frame's counters. It redraws on its own timer, outside the frame
 // loop, so turning it on doesn't change what frames allocate.
 
@@ -10,7 +10,7 @@ const CHART_H = 80;
 const COUNTERS_Y = CHART_H + 66;
 const H = COUNTERS_Y + Math.ceil(COUNTER_NAMES.length / 2) * 11;
 
-export class StatsOverlay {
+class StatsOverlay {
   private readonly _canvas: HTMLCanvasElement;
   private readonly _timer: ReturnType<typeof setInterval>;
 
@@ -74,4 +74,11 @@ export class StatsOverlay {
     clearInterval(this._timer);
     this._canvas.remove();
   }
+}
+
+const factory = (parent: HTMLElement, stats: FrameStats): { destroy(): void } => new StatsOverlay(parent, stats);
+
+/** Lets `statsOverlay: true` and `view.setStatsOverlay(true)` show the overlay. */
+export function statsOverlay(): Extension {
+  return statsOverlayView.of(factory);
 }

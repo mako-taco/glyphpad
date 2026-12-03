@@ -7,7 +7,7 @@ import { canvas2dRenderer, type Extension, GpuDevice, type GpuDeviceOptions, typ
 
 export { Canvas2DDevice, type Canvas2DDeviceOptions };
 
-const factory = (options: GpuDeviceOptions): RenderDevice => Canvas2DDevice._private(options);
+const factory = (options: GpuDeviceOptions): RenderDevice => Canvas2DDevice.create({ ...options, shared: !!options.shared });
 
 /** The Canvas2D fallback for a view whose browser has no WebGL2 (or with `renderer: 'canvas2d'`). */
 export function canvas2d(): Extension {
