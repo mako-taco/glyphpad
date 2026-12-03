@@ -50,6 +50,9 @@ importers:
       '@glyphpad/keys':
         specifier: workspace:*
         version: link:../../packages/keys
+      '@glyphpad/lsp':
+        specifier: workspace:*
+        version: link:../../packages/lsp
       '@glyphpad/motion-blur':
         specifier: workspace:*
         version: link:../../packages/motion-blur
