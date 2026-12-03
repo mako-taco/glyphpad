@@ -95,15 +95,6 @@ export interface WheelOptions {
   zoom?: boolean;
 }
 
-/**
- * How a programmatic scroll of more than a line (cmd+up/down, page keys, go-to-line) moves the view:
- * `'instant'` cuts to the target and the frame sees it as very fast motion (passes such as motion blur
- * flash for a moment); `'animate'` cuts to near the target and eases over the rest for a moment, so
- * the motion is real; `'snap'` cuts to the target and reports no motion. `'animate'` acts as `'snap'`
- * when the user prefers reduced motion.
- */
-export type ScrollJump = 'instant' | 'animate' | 'snap';
-
 export interface EditorViewConfig {
   /** Element the editor is appended to. Its size is the editor's size. */
   parent?: HTMLElement;
@@ -120,8 +111,6 @@ export interface EditorViewConfig {
   theme?: Partial<Theme>;
   scrollbars?: ScrollbarOptions;
   wheel?: WheelOptions;
-  /** How scrolls of more than a line move the view. Default `'instant'`. */
-  scrollJump?: ScrollJump;
   /** Mouse and touch gestures (plan §9.2). */
   mouse?: MouseOptions;
   /** Rows laid out above and below the viewport. Default 4. */
@@ -278,7 +267,6 @@ export class EditorView implements FrameClient, IdleTask {
   private _animStart = 0;
   /** Duration of the running animation: SMOOTH_MS for the wheel, JUMP_MS for a jump. */
   private _animMs = SMOOTH_MS;
-  private _scrollJump: ScrollJump = 'instant';
   /** The scroll position was cut to (_fromTop, _fromLeft) since the last frame: that isn't motion. */
   private _cut = false;
   /** An animated jump's progress, 0–1, or -1: its thumbs glide from (_jumpTop, _jumpLeft) to the target. */
@@ -447,7 +435,6 @@ export class EditorView implements FrameClient, IdleTask {
     const reduced = motion?.matches ?? false;
     this._reducedMotion = reduced;
     this._smoothWheel = (config.wheel?.smooth ?? true) && !reduced;
-    this._scrollJump = config.scrollJump ?? 'instant';
     this._blinkMs = reduced ? 0 : (config.caretBlink ?? 530);
 
     const dom = document.createElement('div');
@@ -715,10 +702,6 @@ export class EditorView implements FrameClient, IdleTask {
     this._scrollJumpTo(pos.top !== undefined ? pos.top * dpr : this._top, pos.left !== undefined ? pos.left * dpr : this._left);
   }
 
-  /** How scrolls of more than a line move the view (see `ScrollJump`). */
-  setScrollJump(mode: ScrollJump): void {
-    this._scrollJump = mode;
-  }
 
   /** Scrolls so `pos` is visible: `y` 'nearest' (default) or 'center', with `margin` CSS px. */
   scrollIntoView(pos: number, options: { y?: 'nearest' | 'center'; margin?: number } = {}): void {
@@ -740,19 +723,20 @@ export class EditorView implements FrameClient, IdleTask {
     this._scrollJumpTo(top, left);
   }
 
-  /** Moves the scroll position (device px) for scrollTo and scrollIntoView, as `ScrollJump` says. */
+  /**
+   * Moves the scroll position (device px) for scrollTo and scrollIntoView. A jump of more than a line
+   * (cmd+up/down, page keys, go-to-line) cuts to within JUMP_TAIL of the text area from the target
+   * and eases the rest over JUMP_MS, with the scrollbar thumbs gliding the whole way; the cut isn't
+   * counted as motion, so passes such as motion blur follow only the eased end. With reduced motion
+   * it cuts to the target and reports no motion. A line or less moves directly, as before.
+   */
   private _scrollJumpTo(top: number, left: number): void {
     top = this._clampTop(top);
     left = this._clampLeft(left);
     const lh = this.metrics.lineH;
-    let mode = this._scrollJump;
-    // A line or less (arrow keys, typing at the edge) moves as before, in every mode.
-    if (Math.abs(top - this._top) <= lh && Math.abs(left - this._left) <= lh) mode = 'instant';
-    else if (mode === 'animate' && this._reducedMotion) mode = 'snap';
-    this._animating = mode === 'animate';
-    if (mode !== 'instant') {
-      // Cut to the target ('snap') or to within JUMP_TAIL of the text area from it ('animate', which
-      // eases the rest); the frame measures motion from where the cut lands.
+    this._animating = false;
+    if (Math.abs(top - this._top) > lh || Math.abs(left - this._left) > lh) {
+      this._animating = !this._reducedMotion;
       // Only one axis eases, vertical when it moves far, so the blur runs along it and not
       // diagonally; the other axis cuts.
       const tail = this._animating ? JUMP_TAIL : 0;

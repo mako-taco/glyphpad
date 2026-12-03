@@ -1,5 +1,5 @@
 import { basicSetup } from '../../../packages/core/src/basic-setup.js';
-import { Compartment, EditorState, EditorView, darkTheme, lightTheme, type Extension, type ScrollJump } from '../../../packages/core/src/index.js';
+import { Compartment, EditorState, EditorView, darkTheme, lightTheme, type Extension } from '../../../packages/core/src/index.js';
 import { lezer } from '../../../packages/core/src/lang-lezer.js';
 import { dark as darkSyntax } from '../../../packages/core/src/themes/dark.js';
 import { light as lightSyntax } from '../../../packages/core/src/themes/light.js';
@@ -23,7 +23,6 @@ const statsBox = $<HTMLInputElement>('stats');
 const blurBox = $<HTMLInputElement>('blur');
 const blurStrength = $<HTMLInputElement>('blur-strength');
 const blurValue = $<HTMLOutputElement>('blur-value');
-const jumpSel = $<HTMLSelectElement>('jump');
 /** The motion-blur plugin lives in a compartment of every document's state. */
 const effects = new Compartment();
 /** The plugin showcase toggles, also a compartment per state. */
@@ -114,7 +113,6 @@ function mount(): void {
     theme: theme(),
     wheel: { zoom: true },
     statsOverlay: statsBox.checked,
-    scrollJump: jumpSel.value as ScrollJump,
   });
   shell.view = view;
   applyBlur();
@@ -149,8 +147,6 @@ if (params.has('blur') && params.get('blur') !== '0') {
   const strength = Number(params.get('blur'));
   if (strength > 0 && strength <= 1) blurStrength.value = String(strength);
 }
-// ?jump=animate or ?jump=snap picks how scroll jumps move the view.
-if (params.get('jump') === 'animate' || params.get('jump') === 'snap') jumpSel.value = params.get('jump')!;
 document.documentElement.dataset.theme = themeSel.value;
 
 docSel.addEventListener('change', () => {
@@ -175,10 +171,6 @@ sizeSel.addEventListener('change', mount);
 statsBox.addEventListener('change', () => view?.setStatsOverlay(statsBox.checked));
 blurBox.addEventListener('change', applyBlur);
 blurStrength.addEventListener('input', applyBlur);
-jumpSel.addEventListener('change', () => {
-  view?.setScrollJump(jumpSel.value as ScrollJump);
-  view?.focus();
-});
 for (const box of [bpBox, trailingBox, hoverBox]) box.addEventListener('change', applyShowcase);
 
 // --- Metrics recording (apps/demo/METRICS.md) ------------------------------------------------------

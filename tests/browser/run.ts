@@ -362,39 +362,31 @@ const tests: Record<string, () => Promise<void>> = {
   },
 
   async scrollJumps() {
-    // ScrollJump: a programmatic scroll of many lines either cuts (the blur reads it as motion),
-    // eases its end (real motion, so the blur stays), or snaps (no motion, no blur).
+    // A programmatic scroll of many lines cuts to near the target and eases the last 4 frames, so the
+    // blur follows real motion; the cut itself isn't counted as motion.
     const ctx = await open(1);
     const doc = `${lines(2000)}\n${'x'.repeat(4000)}`;
     const v = await t(ctx, 'create', { doc, width: 560, height: 300, effects: { blur: true } });
     const { lineH, maxScrollTop } = await t(ctx, 'info', v);
-    let target = Math.min(maxScrollTop, 1000 * lineH);
-    let fs = await t(ctx, 'scrollJump', v, 'instant', target, 30);
-    check(fs[0].top === target && fs.some((f: { passes: number }) => f.passes > 0), `instant jump: ${JSON.stringify(fs.slice(0, 3))}`);
-    await t(ctx, 'settle');
-    fs = await t(ctx, 'scrollJump', v, 'snap', 0, 30);
-    check(fs[0].top === 0 && fs.every((f) => f.vy === 0 && f.passes === 0), `snap moved or blurred: ${JSON.stringify(fs.slice(0, 3))}`);
-    await t(ctx, 'settle');
-    target = Math.min(maxScrollTop, 500 * lineH);
-    fs = await t(ctx, 'scrollJump', v, 'animate', target, 30);
-    const done = fs.findIndex((f) => f.top === target);
-    const monotonic = fs.every((f, k) => k === 0 || f.top >= fs[k - 1]!.top);
-    check(fs[0].top < target && target - fs[0].top <= 150 && monotonic, `animated jump didn't ease its end: ${JSON.stringify(fs.slice(0, 4))}`);
-    check(done > 0 && done <= 6 && fs.some((f: { passes: number }) => f.passes > 0), `animated jump: done at frame ${done}, ${JSON.stringify(fs.slice(0, 12))}`);
-    // The cut to the start of the tail isn't motion: the first frame's velocity is the eased step's.
+    const target = Math.min(maxScrollTop, 500 * lineH);
+    let fs = await t(ctx, 'scrollJump', v, target, 30);
+    const done = fs.findIndex((f: { top: number }) => f.top === target);
+    const monotonic = fs.every((f: { top: number }, k: number) => k === 0 || f.top >= fs[k - 1]!.top);
+    check(fs[0].top < target && target - fs[0].top <= 150 && monotonic, `jump didn't ease its end: ${JSON.stringify(fs.slice(0, 4))}`);
+    check(done > 0 && done <= 6 && fs.some((f: { passes: number }) => f.passes > 0), `jump: done at frame ${done}, ${JSON.stringify(fs.slice(0, 8))}`);
     check(fs[0].vy < 5000, `cut counted as motion: ${fs[0].vy}`);
-    const peak = Math.max(...fs.map((f) => f.vy));
+    const peak = Math.max(...fs.map((f: { vy: number }) => f.vy));
     await t(ctx, 'settle');
     // Far on both axes (cmd+down to the end of a long line): only the vertical eases, so the blur
     // runs vertically, not diagonally; the horizontal cuts and isn't counted as motion.
-    fs = await t(ctx, 'scrollJump', v, 'animate', 0, 30, 2000);
-    check(fs[0].left === 2000 && fs.every((f) => f.vx === 0) && fs.some((f) => f.vy < 0), `diagonal jump: ${JSON.stringify(fs.slice(0, 3))}`);
+    fs = await t(ctx, 'scrollJump', v, 0, 30, 2000);
+    check(fs[0].left === 2000 && fs.every((f: { vx: number }) => f.vx === 0) && fs.some((f: { vy: number }) => f.vy < 0), `diagonal jump: ${JSON.stringify(fs.slice(0, 3))}`);
     await t(ctx, 'settle');
-    // A one-line scroll moves as before in every mode.
+    // A one-line scroll moves directly, as before.
     const top = (await t(ctx, 'info', v)).scrollTop;
-    fs = await t(ctx, 'scrollJump', v, 'snap', top + lineH, 1);
-    check(fs[0].top === top + lineH && fs[0].vy > 0, `one line in snap mode: ${JSON.stringify(fs)}`);
-    console.log(`    instant blurs; snap: 0 px/s; animate: ${done + 1} frames, peak ${peak.toFixed(0)} px/s`);
+    fs = await t(ctx, 'scrollJump', v, top + lineH, 1);
+    check(fs[0].top === top + lineH && fs[0].vy > 0, `one-line scroll: ${JSON.stringify(fs)}`);
+    console.log(`    eased end: ${done + 1} frames, peak ${peak.toFixed(0)} px/s`);
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },

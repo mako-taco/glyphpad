@@ -450,10 +450,9 @@ const api = {
     for (let f = 0; f < frames; f++) clock.step();
     return handled;
   },
-  /** Sets the scroll-jump mode, scrolls to `top` and steps `frames` frames: scrollTop, velocity and passes per frame. */
-  scrollJump(i, mode, top, frames, left) {
+  /** Scrolls to `top` (and `left`) and steps `frames` frames: scroll, velocity and passes per frame. */
+  scrollJump(i, top, frames, left) {
     const v = views[i];
-    v.setScrollJump(mode);
     v.scrollTo({ top, left });
     const out = [];
     for (let f = 0; f < frames; f++) {
