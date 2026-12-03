@@ -23,7 +23,7 @@ mkdirSync(outDir, { recursive: true });
 // glyphs differently. Install it with `pnpm exec playwright install chromium`.
 
 // --- Static server (fonts and modules need an http origin) ------------------------------------------
-const MIME: Record<string, string> = { '.js': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.map': 'application/json' };
+const MIME: Record<string, string> = { '.js': 'text/javascript', '.html': 'text/html', '.woff2': 'font/woff2', '.map': 'application/json', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
   if (req.url === '/favicon.ico') {
     res.writeHead(204).end();
@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 // Plugin bundles import 'glyphpad'; the import map resolves it to the core bundle the harness uses.
 writeFileSync(
   join(outDir, 'index.html'),
-  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
+  '<!doctype html><html><head><script type="importmap">{"imports":{"glyphpad":"/packages/core/dist/index.bench.js","glyphpad/gpu":"/packages/core/dist/gpu.bench.js","glyphpad/gutter":"/packages/core/dist/gutter.bench.js","glyphpad/active-line":"/packages/core/dist/active-line.bench.js","glyphpad/brackets":"/packages/core/dist/brackets.bench.js","glyphpad/indent-guides":"/packages/core/dist/indent-guides.bench.js","glyphpad/occurrences":"/packages/core/dist/occurrences.bench.js","glyphpad/whitespace":"/packages/core/dist/whitespace.bench.js","glyphpad/panel":"/packages/core/dist/panel.bench.js","glyphpad/search":"/packages/core/dist/search.bench.js","glyphpad/tooltip":"/packages/core/dist/tooltip.bench.js","glyphpad/highlight":"/packages/core/dist/highlight.bench.js","glyphpad/lang-lezer":"/packages/core/dist/lang-lezer.bench.js","glyphpad/lang-textmate":"/packages/core/dist/lang-textmate.bench.js","glyphpad/themes/dark":"/packages/core/dist/themes/dark.bench.js","glyphpad/themes/light":"/packages/core/dist/themes/light.bench.js","glyphpad/announce":"/packages/core/dist/announce.bench.js","@lezer/common":"/packages/core/node_modules/@lezer/common/dist/index.js","@lezer/lr":"/packages/core/node_modules/@lezer/lr/dist/index.js","@lezer/highlight":"/packages/core/node_modules/@lezer/highlight/dist/index.js","@lezer/javascript":"/packages/core/node_modules/@lezer/javascript/dist/index.js"}}</script></head><body style="margin:0"></body></html>',
 );
 
 const browser: Browser = await chromium.launch({
@@ -79,6 +79,19 @@ async function shot(ctx: Ctx, view: number): Promise<string> {
 }
 
 /** Compares a screenshot with its golden (writes it with --update or when missing). */
+const PY_SAMPLE = [
+  'import re',
+  '',
+  '@dataclass',
+  'class Item(Base):',
+  '    """An item."""',
+  '    def total(self, n: int = 2) -> float:',
+  '        # price times n',
+  '        return self.price * n if n > 0 else None',
+  '',
+  'print(f"{len(items)} items", r"\\d+")',
+].join('\n');
+
 async function golden(ctx: Ctx, name: string, png: string, maxPctOver32 = 0.5): Promise<string | null> {
   const file = join(goldenDir, `${name}.png`);
   writeFileSync(join(outDir, `${name}.png`), Buffer.from(png.split(',')[1]!, 'base64'));
@@ -1372,6 +1385,30 @@ const tests: Record<string, () => Promise<void>> = {
       await t(ctx, 'edit', v, 0, 3, '');
       const diff = await t(ctx, 'diff', before, await shot(ctx, v));
       check(diff.pctOver32 === 0, `colors after undoing the comment differ: ${JSON.stringify(diff)}`);
+      check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink saw errors');
+      check(ctx.errors.length === 0, ctx.errors.join('\n'));
+      await ctx.context.close();
+    }
+  },
+
+  async textmateGoldens() {
+    // §16: a TextMate grammar (Python) tokenized in the worker, with the light syntax theme.
+    for (const dpr of [1, 2]) {
+      const ctx = await open(dpr);
+      const v = await t(ctx, 'create', { doc: PY_SAMPLE, width: 560, height: 220, ext: ['sink', 'python', 'lightSyntax'] });
+      check(await t(ctx, 'tmTokens', v, 0), 'no tokens from the TextMate worker');
+      let err = await golden(ctx, `textmate-python-dpr${dpr}`, await shot(ctx, v));
+      check(!err, err);
+      // Opening a triple-quoted string recolors the lines after it once the worker answers.
+      const before = await shot(ctx, v);
+      await t(ctx, 'edit', v, 0, 0, '"""');
+      check(await t(ctx, 'tmTokens', v, 1), 'no tokens after the edit');
+      const opened = await t(ctx, 'diff', before, await shot(ctx, v));
+      check(opened.pctOver32 > 1, `opening a string changed too little: ${JSON.stringify(opened)}`);
+      await t(ctx, 'edit', v, 0, 3, '');
+      check(await t(ctx, 'tmTokens', v, 2), 'no tokens after undoing the edit');
+      const diff = await t(ctx, 'diff', before, await shot(ctx, v));
+      check(diff.pctOver32 === 0, `colors after undoing the string differ: ${JSON.stringify(diff)}`);
       check((await t(ctx, 'extLog')).errors.length === 0, 'exception sink saw errors');
       check(ctx.errors.length === 0, ctx.errors.join('\n'));
       await ctx.context.close();

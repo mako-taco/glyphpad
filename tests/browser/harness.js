@@ -15,6 +15,7 @@ import { hoverTooltip, tooltipBox } from '../../packages/core/dist/tooltip.bench
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 // Syntax highlighting (M7): subpath bundles and Lezer through the page's import map.
 import { lezer } from 'glyphpad/lang-lezer';
+import { textmate, textmatePlugin } from 'glyphpad/lang-textmate';
 import { dark as darkSyntax } from 'glyphpad/themes/dark';
 import { light as lightSyntax } from 'glyphpad/themes/light';
 import { parser as jsParser } from '@lezer/javascript';
@@ -97,8 +98,16 @@ function probePlugin(opts = {}) {
 const javascript = lezer({ parser: jsParser, name: 'javascript', lineComment: '//' });
 
 /** Extension-API extensions by name, for `create({ ext })`. */
+const python = textmate({
+  scopeName: 'source.python',
+  grammar: () => fetch('/packages/core/node_modules/tm-grammars/grammars/python.json').then((r) => r.json()),
+  workerUrl: '/packages/core/dist/lang-textmate.worker.js',
+  wasmUrl: '/packages/core/dist/onig.wasm',
+});
+
 const EXT = {
   js: () => javascript,
+  python: () => python,
   /** One line per style, then styles mixed inside a line (§6.1). */
   fontStyles: () =>
     decorations.of(
@@ -404,6 +413,18 @@ const api = {
     const s = v.surface;
     const m = v.metrics;
     return { x: r.left + (s.gutterX + (col + 0.5) * m.cellW) / m.dpr, y: r.top + (s.textY + (line + 0.5) * m.lineH - v.scrollTop * m.dpr) / m.dpr };
+  },
+  /** Waits (real time) until the TextMate worker's tokens for document version `version` are drawn. */
+  async tmTokens(i, version) {
+    const p = views[i].plugin(textmatePlugin);
+    for (let k = 0; k < 200; k++) {
+      if (p._version === version && p._last !== null && p._last.version === version && !p._last.provisional) {
+        settle();
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    return false;
   },
   layout(i) {
     const s = views[i].surface;

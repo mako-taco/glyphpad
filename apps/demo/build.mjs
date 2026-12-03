@@ -1,7 +1,8 @@
 // Builds the demo into dist/: a production bundle of the editor plus the page and its font.
 // `--base=/glyphpad/` sets the page's base URL for hosting under a sub-path (GitHub Pages).
 import { build } from 'esbuild';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,6 +28,22 @@ await build({
   legalComments: 'none',
   logLevel: 'warning',
 });
+
+// The TextMate worker, its WASM and the Python grammar for the TextMate sample (glyphpad/lang-textmate).
+await build({
+  entryPoints: [resolve(dir, '../../packages/core/src/lang-textmate.worker.ts')],
+  outfile: resolve(out, 'textmate.worker.js'),
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  minify: true,
+  logLevel: 'warning',
+});
+const core = createRequire(resolve(dir, '../../packages/core/package.json'));
+mkdirSync(resolve(out, 'grammars'), { recursive: true });
+copyFileSync(core.resolve('vscode-oniguruma/release/onig.wasm'), resolve(out, 'onig.wasm'));
+copyFileSync(core.resolve('tm-grammars/grammars/python.json'), resolve(out, 'grammars/python.json'));
 
 writeFileSync(resolve(out, 'index.html'), readFileSync(resolve(dir, 'index.html'), 'utf8').replace('%BASE%', base));
 cpSync(resolve(dir, 'public'), out, { recursive: true });
