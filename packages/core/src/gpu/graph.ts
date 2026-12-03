@@ -2,10 +2,12 @@ import {
   C_DRAW_CALLS,
   C_GPU_PASS_US,
   C_PASSES,
+  type DeviceContext,
   type EditorView,
   FRAME_FLOATS,
   frameClock,
   type GpuDevice,
+  type PassBudget,
   type PassCaps,
   type PassContext,
   type PassFormat,
@@ -23,6 +25,7 @@ import {
   type Surface,
 } from '../index.js';
 import type { FrameData } from '../render/frame-info.js';
+import { passBudget } from './pass.js';
 
 // Frame graph (plan §7.5.1): runs the plugin passes of one Surface. It exists only while the
 // configuration has a `renderPass`; with none, or none enabled, the Device draws straight to the
@@ -41,8 +44,7 @@ const UNSET = 0;
 const READY = 1;
 const FAILED = 2;
 
-/** Pass CPU allowance per frame (§7.5.6), and frames over it before `budgetexceeded`. */
-export const PASS_BUDGET_MS = 0.5;
+/** Frames over the pass allowance (§7.5.6) before `budgetexceeded`. */
 const OVER_FRAMES = 30;
 /** Post targets are kept this long after the last post pass is disabled (§7.5.1). */
 export const RELEASE_MS = 2000;
@@ -91,6 +93,40 @@ void main() { outColor = texture(uInput, vUV); }
 `;
 
 const INCLUDE = /^[ \t]*#include\s+<glyphpad\/frame>[ \t]*$/m;
+const TIME_ELAPSED = 0x88bf;
+
+/**
+ * @cold Dev builds (§7.5.5): rewrites the `0:LINE:` references of a compile log to lines of the
+ * pass's own source, `<glyphpad/frame>:LINE` inside the include, and quotes each source line.
+ */
+export function mapShaderLog(log: string, source: string, kind: string): string {
+  const m = INCLUDE.exec(source);
+  const at = m ? source.slice(0, m.index).split('\n').length : 0;
+  const added = m ? FRAME_GLSL.split('\n').length - 1 : 0;
+  const lines = source.split('\n');
+  return log
+    .split('\n')
+    .map((entry) =>
+      entry.replace(/\b\d+:(\d+):/, (_all, l: string) => {
+        let n = Number(l);
+        if (m && n >= at && n <= at + added) return `<glyphpad/frame>:${n - at + 1}:`;
+        if (m && n > at) n -= added;
+        return `${kind}:${n}:`;
+      }) + quote(entry, lines, at, added),
+    )
+    .join('\n');
+}
+
+/** @cold */
+function quote(entry: string, lines: readonly string[], at: number, added: number): string {
+  const r = /\b\d+:(\d+):/.exec(entry);
+  if (r === null) return '';
+  let n = Number(r[1]);
+  if (at > 0 && n >= at && n <= at + added) return '';
+  if (at > 0 && n > at) n -= added;
+  const text = lines[n - 1];
+  return text === undefined ? '' : `\n    ${n} | ${text.trim()}`;
+}
 
 /** A program shared by every pass with the same sources on one Device (§7.6.6). */
 export class SharedProgram implements PassProgram {
@@ -99,6 +135,8 @@ export class SharedProgram implements PassProgram {
   error: string | null = null;
   refs = 0;
   private readonly _locations = new Map<string, WebGLUniformLocation | null>();
+  /** Dev builds: the sources, for line mapping. */
+  private _sources?: readonly string[];
 
   /** @cold */
   constructor(
@@ -107,6 +145,7 @@ export class SharedProgram implements PassProgram {
     vs: string,
     fs: string,
   ) {
+    if (__DEV__) this._sources = [vs, fs];
     const gl = _device.gl;
     const p = gl.createProgram();
     for (let i = 0; i < 2; i++) {
@@ -138,7 +177,16 @@ export class SharedProgram implements PassProgram {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
       if (gl.isContextLost()) return;
       const shaders = gl.getAttachedShaders(p) ?? [];
-      const logs = shaders.map((s) => gl.getShaderInfoLog(s)).filter((l) => l);
+      const logs = shaders
+        .map((s) => {
+          let log = gl.getShaderInfoLog(s);
+          if (__DEV__ && log) {
+            const vertex = gl.getShaderParameter(s, gl.SHADER_TYPE) === gl.VERTEX_SHADER;
+            log = mapShaderLog(log.trim(), this._sources![vertex ? 0 : 1]!, vertex ? 'vertex' : 'fragment');
+          }
+          return log;
+        })
+        .filter((l) => l);
       this.error = `${logs.join('\n')}${gl.getProgramInfoLog(p) ?? ''}`.trim() || 'program link failed';
       return;
     }
@@ -256,34 +304,26 @@ export class Target implements PassTarget {
   }
 }
 
-/** @cold The resources of one pass on one Surface. */
-class Context implements PassContext {
+/** @cold Programs, buffers and textures a pass created in one scope. */
+class Resources {
   restored = false;
   readonly programs: SharedProgram[] = [];
   readonly buffers: WebGLBuffer[] = [];
   readonly textures: Texture[] = [];
-  readonly targets: Target[] = [];
 
-  constructor(
-    readonly id: string,
-    private readonly _graph: FrameGraph,
-  ) {}
+  constructor(readonly _device: GpuDevice) {}
 
   get gl(): WebGL2RenderingContext {
-    return this._graph.device.gl;
+    return this._device.gl;
   }
 
   get caps(): PassCaps {
-    return this._graph.device.passCaps;
-  }
-
-  get view(): EditorView {
-    return this._graph.view;
+    return this._device.passCaps;
   }
 
   /** @cold */
   program(vs: string | null, fs: string): PassProgram {
-    const p = acquireProgram(this._graph.device, vs ?? FULLSCREEN_VS, fs);
+    const p = acquireProgram(this._device, vs ?? FULLSCREEN_VS, fs);
     this.programs.push(p);
     return p;
   }
@@ -314,6 +354,46 @@ class Context implements PassContext {
     return t;
   }
 
+  /** @cold Deletes everything; `gl` null after a context loss (handles are dead). */
+  free(gl: WebGL2RenderingContext | null): void {
+    for (const p of this.programs) p.release();
+    if (gl !== null) {
+      for (const b of this.buffers) gl.deleteBuffer(b);
+      for (const t of this.textures) gl.deleteTexture(t.texture);
+    }
+    this.programs.length = this.buffers.length = this.textures.length = 0;
+  }
+}
+
+/** @cold Device-scoped resources of one pass id (§7.6.6), refcounted by the Surfaces using the pass. */
+class DeviceScope extends Resources implements DeviceContext {
+  refs = 0;
+  ready = false;
+}
+
+/** Device scopes by Device and pass id. */
+const scopes = new WeakMap<GpuDevice, Map<string, DeviceScope>>();
+
+/** @cold The resources of one pass on one Surface. */
+class Context extends Resources implements PassContext {
+  readonly targets: Target[] = [];
+  scope: DeviceScope | null = null;
+
+  constructor(
+    readonly id: string,
+    private readonly _graph: FrameGraph,
+  ) {
+    super(_graph.device);
+  }
+
+  get view(): EditorView {
+    return this._graph.view;
+  }
+
+  get device(): DeviceContext {
+    return this.scope!;
+  }
+
   /** @cold */
   target(desc: TargetDesc = {}): PassTarget {
     const t = new Target(desc.scale ?? 1, desc.format ?? 'rgba8', desc.filter ?? 'linear');
@@ -333,15 +413,11 @@ class Context implements PassContext {
     this._graph.drawFullscreen();
   }
 
-  /** @cold Deletes everything this pass created; `gl` null after a context loss (handles are dead). */
-  free(gl: WebGL2RenderingContext | null): void {
-    for (const p of this.programs) p.release();
-    if (gl !== null) {
-      for (const b of this.buffers) gl.deleteBuffer(b);
-      for (const t of this.textures) gl.deleteTexture(t.texture);
-    }
+  /** @cold */
+  override free(gl: WebGL2RenderingContext | null): void {
+    super.free(gl);
     for (const t of this.targets) t.free(gl);
-    this.programs.length = this.buffers.length = this.textures.length = this.targets.length = 0;
+    this.targets.length = 0;
   }
 }
 
@@ -359,6 +435,12 @@ class Slot {
   cpuMs = 0;
   over = 0;
   error: string | null = null;
+  scope: DeviceScope | null = null;
+  /** GPU time of the last measured frame in µs, -1 while unknown. */
+  gpuUs = -1;
+  readonly queries: (WebGLQuery | null)[] = [null, null, null, null];
+  qHead = 0;
+  qCount = 0;
 
   constructor(readonly spec: RenderPassSpec) {
     this.stage = STAGES[spec.stage] ?? STAGE_POST;
@@ -388,6 +470,8 @@ export interface PassStat {
   readonly error: string | null;
   /** CPU ms of the pass's last frame (enabled, update and render). */
   readonly cpuMs: number;
+  /** GPU µs of a recent frame (a few frames late), -1 while unknown. */
+  readonly gpuUs: number;
   /** Bytes of targets the pass created. */
   readonly gpuBytes: number;
 }
@@ -402,13 +486,12 @@ export class FrameGraph {
   chromeInScene = false;
   /** The scene target holds this frame's scene (scene caching, §7.5.1). */
   sceneValid = false;
-  quality = 1;
   /** Frame-graph compilations (enabled-set changes), for tests. */
   compiles = 0;
   /** A pass wants to be on but its program is still compiling: run another frame. */
   pending = false;
-  /** Set when a pass's budget was exceeded this frame; the view emits `budgetexceeded`. */
-  overBudget = false;
+  /** Id of a pass that stayed over budget this frame (the view emits `budgetexceeded`), or ''. */
+  overBudget = '';
   readonly errors = new Map<string, string>();
 
   private _slots: Slot[] = [];
@@ -424,10 +507,13 @@ export class FrameGraph {
   private _height = 0;
   private _releaseTimer: ReturnType<typeof setTimeout> | null = null;
   private _underFrames = 0;
-  private readonly _queries: (WebGLQuery | null)[] = [];
-  private _qHead = 0;
-  private _qCount = 0;
   private _gpuUs = -1;
+  private _limits: Required<PassBudget>;
+  /** [quality]: a typed slot, as the value moves between 0.25 and 1 at run time. */
+  private readonly _q = new Float64Array([1]);
+  private readonly _reported = new Set<string>();
+  private _overlay: HTMLCanvasElement | null = null;
+  private _drew2d = false;
   private _destroyed = false;
   private _stale = false;
 
@@ -439,7 +525,7 @@ export class FrameGraph {
     readonly frame: FrameData,
   ) {
     this._io = new IO(this._empty, this._canvas);
-    for (let i = 0; i < QUERIES; i++) this._queries.push(null);
+    this._limits = view.state.facet(passBudget);
   }
 
   /** @cold Takes the configuration's passes: keeps slots of specs still present, frees the rest. */
@@ -451,6 +537,7 @@ export class FrameGraph {
       next.push(i >= 0 ? old.splice(i, 1)[0]! : new Slot(spec));
     }
     for (const s of old) this._dispose(s);
+    this._limits = this.view.state.facet(passBudget);
     next.sort((a, b) => a.stage - b.stage || (a.spec.order ?? 0) - (b.spec.order ?? 0));
     this._slots = next;
     this._compile();
@@ -468,9 +555,10 @@ export class FrameGraph {
     const slots = this._slots;
     const frame = this.frame;
     const view = this.view;
+    this.overBudget = '';
+    if (!view.capabilities.gpuPasses) return this._prepare2d();
     let changed = false;
     this.pending = false;
-    this.overBudget = false;
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i]!;
       let want = false;
@@ -493,6 +581,55 @@ export class FrameGraph {
     // Scene-stage passes are part of the scene and may animate: no caching while one is on.
     if (this.active[0]!.length + this.active[1]!.length + this.active[2]!.length > 0) this.sceneValid = false;
     return this.any;
+  }
+
+  /** @cold Without GPU passes (§7.5.6): `renderpassunsupported` once per pass id, and `fallback2d` on a 2D overlay. */
+  private _prepare2d(): boolean {
+    const frame = this.frame;
+    const view = this.view;
+    let ctx: CanvasRenderingContext2D | null = null;
+    for (const s of this._slots) {
+      if (s.state === FAILED || !this._enabled(s, frame, view)) continue;
+      const id = s.spec.id;
+      if (!this._reported.has(id)) {
+        this._reported.add(id);
+        view._passEmit('renderpassunsupported', id);
+      }
+      const draw = s.spec.fallback2d;
+      if (draw === undefined) continue;
+      ctx ??= this._overlay2d();
+      if (ctx === null) break;
+      try {
+        draw.call(s.spec, ctx, frame);
+      } catch (e) {
+        this._fail(s, e);
+      }
+    }
+    if (ctx === null && this._drew2d) this._overlay2d();
+    this._drew2d = ctx !== null;
+    this.any = false;
+    return false;
+  }
+
+  /** @cold The 2D overlay over the view, sized to the canvas and cleared. */
+  private _overlay2d(): CanvasRenderingContext2D | null {
+    const s = this.surface;
+    let c = this._overlay;
+    if (c === null) {
+      c = document.createElement('canvas');
+      c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      this.view.dom.appendChild(c);
+      this._overlay = c;
+    }
+    if (c.width !== s.width || c.height !== s.height) {
+      c.width = s.width;
+      c.height = s.height;
+    }
+    const ctx = c.getContext('2d');
+    if (ctx === null) return null;
+    ctx.resetTransform();
+    ctx.clearRect(0, 0, c.width, c.height);
+    return ctx;
   }
 
   /** @hot */
@@ -526,6 +663,13 @@ export class FrameGraph {
     s.ctx = ctx;
     ctx.restored = s.restored;
     try {
+      const scope = (s.scope ??= this._acquire(s.spec.id));
+      ctx.scope = scope;
+      if (!scope.ready) {
+        s.spec.setupDevice?.(scope);
+        scope.ready = true;
+        scope.restored = false;
+      }
       s.spec.setup?.(ctx);
       s.state = READY;
     } catch (e) {
@@ -618,7 +762,7 @@ export class FrameGraph {
     const s = this.surface;
     const f = this.frame;
     f.surfaceOrigin[1] = y0;
-    f.quality = this.quality;
+    f.data[FRAME_FLOATS - 1] = this._q[0]!;
     f.pack();
     if (this._ubo === null) this._createGpu();
     gl.bindBuffer(gl.UNIFORM_BUFFER, this._ubo);
@@ -735,7 +879,6 @@ export class FrameGraph {
     const scene = this._scene!;
     io.scene = scene;
     let input: PassTexture = scene;
-    const timing = this._beginQuery(gl);
     for (let i = 0; i < n; i++) {
       const slot = list[i]!;
       const last = i === n - 1;
@@ -764,7 +907,6 @@ export class FrameGraph {
       }
       input = out;
     }
-    if (timing) gl.endQuery(0x88bf /* TIME_ELAPSED_EXT */);
   }
 
   /** @hot Calls one pass's render; false if it threw (the pass is then disabled). */
@@ -772,36 +914,49 @@ export class FrameGraph {
     if (slot.state !== READY) return false;
     const c = this.surface.counters;
     const t0 = frameClock();
-    let ok = true;
+    let failed = false;
+    let error: unknown = null;
+    const timed = this._beginQuery(slot);
     try {
       slot.spec.render(slot.ctx!, this.frame, io);
     } catch (e) {
-      this._fail(slot, e);
-      ok = false;
+      failed = true;
+      error = e;
     }
+    if (timed) this.device.gl.endQuery(TIME_ELAPSED);
     this.device._invalidateState();
-    const ms = frameClock() - t0 + slot.cpuMs;
-    slot.cpuMs = ms;
-    this._budget(slot, ms);
     c[C_PASSES] = c[C_PASSES]! + 1;
-    return ok;
+    if (failed) {
+      this._fail(slot, error);
+      return false;
+    }
+    slot.cpuMs = frameClock() - t0 + slot.cpuMs;
+    this._budget(slot);
+    return true;
   }
 
-  /** @hot §7.5.6: 30 frames over the allowance lowers `quality` and emits `budgetexceeded`. */
-  private _budget(slot: Slot, ms: number): void {
-    if (ms <= PASS_BUDGET_MS) {
+  /**
+   * @hot §7.5.6: 30 frames over the CPU or GPU allowance lower `quality` and emit `budgetexceeded`;
+   * with `autoDisable` the pass is turned off.
+   */
+  private _budget(slot: Slot): void {
+    const b = this._limits;
+    const q = this._q;
+    if (slot.cpuMs <= b.cpuMs && slot.gpuUs <= b.gpuMs * 1000) {
       slot.over = 0;
-      if (++this._underFrames >= 120 && this.quality < 1) {
+      if (++this._underFrames >= 120 && q[0]! < 1) {
         this._underFrames = 0;
-        this.quality = Math.min(1, this.quality + 0.25);
+        q[0] = Math.min(1, q[0]! + 0.25);
       }
       return;
     }
     this._underFrames = 0;
     if (++slot.over < OVER_FRAMES) return;
     slot.over = 0;
-    this.quality = Math.max(0.25, this.quality * 0.75);
-    this.overBudget = true;
+    q[0] = Math.max(0.25, q[0]! * 0.75);
+    this.overBudget = slot.spec.id;
+    // mem-allow: once, as the pass is turned off
+    if (slot.spec.autoDisable ?? b.autoDisable) this._fail(slot, new Error('over budget, autoDisable'));
   }
 
   /** @hot */
@@ -859,38 +1014,89 @@ export class FrameGraph {
     c[C_DRAW_CALLS] = c[C_DRAW_CALLS]! + 1;
   }
 
-  /** @hot GPU time of the post chain, a few frames late (§7.5.6); -1 while unknown. */
+  /** @hot GPU time of the enabled passes, a few frames late (§7.5.6); -1 while unknown. */
   get gpuUs(): number {
     return this._gpuUs;
   }
 
-  /** @hot */
-  private _beginQuery(gl: WebGL2RenderingContext): boolean {
-    if (!this.device.passCaps.timerQuery || this._qCount === QUERIES) return false;
-    const slot = (this._qHead + this._qCount) % QUERIES;
-    let q = this._queries[slot]!;
+  /** @hot One timer query per pass and frame, while fewer than 4 are in flight. */
+  private _beginQuery(slot: Slot): boolean {
+    if (!this.device.passCaps.timerQuery || slot.qCount === QUERIES) return false;
+    const gl = this.device.gl;
+    const i = (slot.qHead + slot.qCount) % QUERIES;
+    let q = slot.queries[i]!;
     if (q === null) {
       q = gl.createQuery();
-      this._queries[slot] = q;
+      slot.queries[i] = q;
     }
-    gl.beginQuery(0x88bf /* TIME_ELAPSED_EXT */, q);
-    this._qCount++;
+    gl.beginQuery(TIME_ELAPSED, q);
+    slot.qCount++;
     return true;
   }
 
   /** @hot */
   private _pollQueries(gl: WebGL2RenderingContext): void {
-    while (this._qCount > 0) {
-      const q = this._queries[this._qHead]!;
-      if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE) !== true) break;
-      const disjoint = gl.getParameter(0x8fbb /* GPU_DISJOINT_EXT */) === true;
-      const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
-      this._gpuUs = disjoint ? -1 : Math.round(ns / 1000) | 0;
-      this._qHead = (this._qHead + 1) % QUERIES;
-      this._qCount--;
+    // GPU_DISJOINT is read only when a result is ready: a getParameter is a synchronous round trip.
+    let disjoint = -1;
+    let total = -1;
+    for (let k = 0; k < this._slots.length; k++) {
+      const s = this._slots[k]!;
+      while (s.qCount > 0) {
+        const q = s.queries[s.qHead]!;
+        if (gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE) !== true) break;
+        if (disjoint < 0) disjoint = gl.getParameter(0x8fbb /* GPU_DISJOINT_EXT */) === true ? 1 : 0;
+        const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
+        s.gpuUs = disjoint === 1 ? -1 : (ns / 1000) | 0;
+        s.qHead = (s.qHead + 1) % QUERIES;
+        s.qCount--;
+      }
+      if (s.on && s.gpuUs >= 0) total = (total < 0 ? 0 : total) + s.gpuUs;
     }
+    this._gpuUs = total;
     const c = this.surface.counters;
-    c[C_GPU_PASS_US] = this._gpuUs;
+    c[C_GPU_PASS_US] = total;
+  }
+
+  /** @cold */
+  private _acquire(id: string): DeviceScope {
+    let map = scopes.get(this.device);
+    if (map === undefined) {
+      map = new Map();
+      scopes.set(this.device, map);
+    }
+    let scope = map.get(id);
+    if (scope === undefined) {
+      scope = new DeviceScope(this.device);
+      map.set(id, scope);
+    }
+    scope.refs++;
+    return scope;
+  }
+
+  /** @cold The last Surface using a pass id on this Device lets go: its Device resources are deleted. */
+  private _releaseScope(s: Slot): void {
+    const scope = s.scope;
+    if (scope === null) return;
+    s.scope = null;
+    if (--scope.refs > 0) return;
+    try {
+      if (scope.ready) s.spec.disposeDevice?.(scope);
+    } catch (e) {
+      if (__DEV__) console.error(`glyphpad: render pass '${s.spec.id}' disposeDevice threw:`, e);
+    }
+    scope.free(this.device.lost ? null : this.device.gl);
+    scopes.get(this.device)?.delete(s.spec.id);
+  }
+
+  /** @cold */
+  private _freeQueries(s: Slot, gl: WebGL2RenderingContext | null): void {
+    for (let i = 0; i < QUERIES; i++) {
+      const q = s.queries[i]!;
+      if (q !== null && gl !== null) gl.deleteQuery(q);
+      s.queries[i] = null;
+    }
+    s.qHead = s.qCount = 0;
+    s.gpuUs = -1;
   }
 
   /** @cold Context lost: every pass resource is dead; JS state is kept and setup re-runs on restore. */
@@ -899,6 +1105,13 @@ export class FrameGraph {
       if (s.on) s.losses++;
       else s.losses = 0;
       if (s.ctx !== null) s.ctx.free(null);
+      const scope = s.scope;
+      if (scope !== null && scope.ready) {
+        scope.free(null);
+        scope.ready = false;
+        scope.restored = true;
+      }
+      this._freeQueries(s, null);
       if (s.state === READY) {
         s.state = UNSET;
         s.restored = true;
@@ -912,8 +1125,6 @@ export class FrameGraph {
     this._vao = null;
     this._copy = null;
     this._width = this._height = 0;
-    for (let i = 0; i < QUERIES; i++) this._queries[i] = null;
-    this._qHead = this._qCount = 0;
     this._gpuUs = -1;
     this._compile();
   }
@@ -927,21 +1138,26 @@ export class FrameGraph {
       failed: s.state === FAILED,
       error: s.error,
       cpuMs: s.cpuMs,
+      gpuUs: s.gpuUs,
       gpuBytes: s.ctx?.targets.reduce((n, t) => n + t.bytes, 0) ?? 0,
     }));
   }
 
   /** @cold */
   private _dispose(s: Slot): void {
+    const gl = this.device.lost ? null : this.device.gl;
+    this._freeQueries(s, gl);
     const ctx = s.ctx;
-    if (ctx === null) return;
-    try {
-      s.spec.dispose?.(ctx);
-    } catch (e) {
-      if (__DEV__) console.error(`glyphpad: render pass '${s.spec.id}' dispose threw:`, e);
+    if (ctx !== null) {
+      try {
+        s.spec.dispose?.(ctx);
+      } catch (e) {
+        if (__DEV__) console.error(`glyphpad: render pass '${s.spec.id}' dispose threw:`, e);
+      }
+      ctx.free(gl);
+      s.ctx = null;
     }
-    ctx.free(this.device.lost ? null : this.device.gl);
-    s.ctx = null;
+    this._releaseScope(s);
   }
 
   /** @cold */
@@ -957,8 +1173,9 @@ export class FrameGraph {
     if (gl !== null) {
       gl.deleteBuffer(this._ubo);
       gl.deleteVertexArray(this._vao);
-      for (const q of this._queries) if (q !== null) gl.deleteQuery(q);
     }
+    this._overlay?.remove();
+    this._overlay = null;
     this._copy?.release();
     this._ubo = null;
     this._vao = null;

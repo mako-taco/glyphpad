@@ -7,10 +7,12 @@ import { installFrameGraph } from './index.js';
 
 installFrameGraph({ facet: renderPass, create: (device, surface, view, frame) => new FrameGraph(device, surface, view, frame) });
 
-export { FULLSCREEN_VS, PASS_BUDGET_MS, RELEASE_MS, type PassStat } from './gpu/graph.js';
-export { fullscreenPass, renderPass, type FullscreenPassSpec, type PassUniforms } from './gpu/pass.js';
+export { FULLSCREEN_VS, RELEASE_MS, type PassStat } from './gpu/graph.js';
+export { fullscreenPass, passBudget, renderPass, type FullscreenPassSpec, type PassUniforms } from './gpu/pass.js';
 export type {
+  DeviceContext,
   FrameInfo,
+  PassBudget,
   PassCaps,
   PassContext,
   PassFormat,

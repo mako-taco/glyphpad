@@ -53,6 +53,14 @@
       "limit": "6 KB"
     },
     {
+      "name": "glyphpad/gutter",
+      "path": "packages/core/dist/gutter.js",
+      "ignore": [
+        "glyphpad"
+      ],
+      "limit": "1 KB"
+    },
+    {
       "name": "@glyphpad/keys",
       "path": "packages/keys/dist/index.js",
       "limit": "6 KB"

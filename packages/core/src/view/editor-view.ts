@@ -119,9 +119,14 @@ export interface EditorViewConfig {
   statsOverlay?: boolean;
   /** Caret blink half-period in ms; 0 keeps the caret on. Default 530, and 0 with reduced motion. */
   caretBlink?: number;
+  /**
+   * Run plugin GPU passes. False skips them as the Canvas2D renderer does (§7.5.6): each enabled pass
+   * fires `renderpassunsupported` once and only its `fallback2d` runs. Default true.
+   */
+  gpuPasses?: boolean;
 }
 
-export type ViewEvent = 'scroll' | 'budgetexceeded' | 'passerror';
+export type ViewEvent = 'scroll' | 'budgetexceeded' | 'passerror' | 'renderpassunsupported';
 export type ViewListener = (view: EditorView) => void;
 export type ContextMenuListener = (view: EditorView, info: ContextMenuInfo) => void;
 
@@ -270,11 +275,16 @@ export class EditorView implements FrameClient, IdleTask {
     scroll: [],
     budgetexceeded: [],
     passerror: [],
+    renderpassunsupported: [],
     contextmenu: [],
   };
   // GPU passes (§7.5): the frame graph exists only while the configuration has a renderPass.
   private readonly _frame = new FrameData();
   private _graph: FrameGraph | null = null;
+  /** What this view can draw (§7.5.6). */
+  readonly capabilities: { readonly gpuPasses: boolean };
+  /** The pass id the last `passerror`, `renderpassunsupported` or pass `budgetexceeded` is about; '' for the core budget. */
+  passEvent = '';
   private _passConfig: unknown = null;
   private _reducedMotion = false;
   private _holdCount = 0;
@@ -403,6 +413,7 @@ export class EditorView implements FrameClient, IdleTask {
     const dpr = globalThis.devicePixelRatio || 1;
     this.metrics = measureFont(this._font, dpr, dom);
     this._ownsDevice = config.gpu === undefined;
+    this.capabilities = { gpuPasses: config.gpuPasses !== false };
     this.device = config.gpu ?? GpuDevice._private(canvas, config.gpuOptions);
     this._budget = this.device;
     this.surface = new Surface(this.device, canvas, this.metrics, this.stats.counters);
@@ -766,9 +777,15 @@ export class EditorView implements FrameClient, IdleTask {
   /** @cold Called by the frame graph when a pass is disabled after an error. */
   _passFailed(id: string, message: string): void {
     if (this.state.facet(exceptionSink).length > 0) logException(this.state, new Error(message), `pass:${id}`);
-    const list = this._listeners.passerror;
-    for (let i = 0; i < list.length; i++) list[i]!(this);
+    this._passEmit('passerror', id);
     this.scheduler.request(this);
+  }
+
+  /** @cold Called by the frame graph for pass events. */
+  _passEmit(type: 'passerror' | 'renderpassunsupported' | 'budgetexceeded', id: string): void {
+    this.passEvent = id;
+    const list = this._listeners[type];
+    for (let i = 0; i < list.length; i++) list[i]!(this);
   }
 
   /** Asks for a frame (for example after changing something the view reads). */
@@ -1189,10 +1206,8 @@ export class EditorView implements FrameClient, IdleTask {
     st.mark(STAGE_DOM);
     if (__BENCH__ && marks) performance.measure('glyphpad.frame', STAGE_NAMES[STAGE_SAMPLE]!);
 
-    if (st.end() || (g !== null && g.overBudget)) {
-      const list = this._listeners.budgetexceeded;
-      for (let i = 0; i < list.length; i++) list[i]!(this);
-    }
+    if (st.end()) this._passEmit('budgetexceeded', '');
+    if (g !== null && g.overBudget !== '') this._passEmit('budgetexceeded', g.overBudget);
     if (__DEV__ && this._holdCount > 0) this._watchHolds(time, d.flags !== 0 || (g !== null && g.any));
     if (atlas.overflow) {
       atlas.reset();
@@ -1728,13 +1743,16 @@ export class EditorView implements FrameClient, IdleTask {
     if (prev !== state) {
       this._gutterState = state;
       const gs = this._gutters;
-      for (let i = 0; i < gs.length && !rebuild && prev !== null; i++) {
-        const g = gs[i]!;
-        if (g.changed === undefined) continue;
-        try {
-          rebuild = g.changed(state, prev);
-        } catch (e) {
-          logException(state, e, `gutter:${g.id}`);
+      if (prev !== null) {
+        for (let i = 0; i < gs.length && !rebuild; i++) {
+          const g = gs[i]!;
+          if (g.changed === undefined) continue;
+          try {
+            rebuild = g.changed(state, prev);
+          } catch (e) {
+            // mem-allow: error path
+            logException(state, e, `gutter:${g.id}`);
+          }
         }
       }
     }
@@ -1784,6 +1802,7 @@ export class EditorView implements FrameClient, IdleTask {
       try {
         len = g.lineText(this, line, out) | 0;
       } catch (e) {
+        // mem-allow: error path
         logException(this.state, e, `gutter:${g.id}`);
       }
       if (len > w) len = w;
@@ -2083,12 +2102,12 @@ export class EditorView implements FrameClient, IdleTask {
     const cells = this._cells;
     const fg = this._theme.foreground;
     const inv = this._theme.invisible;
-    const gutters = this._gutterCols > 0;
+    const hasGutters = this._gutterCols > 0;
     for (let k = 0; k < n; k++) {
       const slot = this._dirtySlots[k]!;
       const c0 = this._dirtyStart[k]!;
       const textCount = this._dirtyStart[k + 1]! - c0;
-      const gn = gutters ? this._gutterRow(rows.line[slot]!) : 0;
+      const gn = hasGutters ? this._gutterRow(rows.line[slot]!) : 0;
       const count = textCount + gn;
       let start = rows.instStart[slot]!;
       const old = rows.instCount[slot]!;

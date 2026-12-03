@@ -112,7 +112,7 @@ export const mouseSelectionStyle = Facet.define<(view: EditorView, event: Pointe
  */
 export const decorations = Facet.define<RangeSet | ((view: EditorView) => RangeSet)>({ name: 'decorations' });
 
-/** @pluginSurface A gutter column (§8.5). Gutters stack left to right in precedence order. */
+/** A gutter column (§8.5). Gutters stack left to right in precedence order; `lineText` writes into a borrowed scratch. */
 export interface GutterSpec {
   readonly id: string;
   /** Width in cells; a function is re-read when the configuration or the line count changes. */

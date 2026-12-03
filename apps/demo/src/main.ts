@@ -1,4 +1,5 @@
 import { Compartment, EditorState, EditorView, darkTheme, history, lightTheme, type Extension } from '../../../packages/core/src/index.js';
+import { lineNumbers } from '../../../packages/core/src/gutter.js';
 import { motionBlur } from '../../../packages/motion-blur/src/index.js';
 import { longLine, manyLines, sampleDoc } from './docs.js';
 import { Shell } from './keymap/shell.js';
@@ -33,7 +34,7 @@ function stateFor(key: string): EditorState {
   let state = cache.get(key);
   if (!state) {
     const t0 = performance.now();
-    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history(), shell.extensions, effects.of(blurExtension())] });
+    state = EditorState.create({ doc: (docs[key] ?? sampleDoc)(), extensions: [history(), lineNumbers(), shell.extensions, effects.of(blurExtension())] });
     status.textContent = `${state.doc.lineCount.toLocaleString()} lines, ${(state.doc.length / 1048576).toFixed(1)} MB, loaded in ${Math.round(performance.now() - t0)} ms`;
     cache.set(key, state);
   }

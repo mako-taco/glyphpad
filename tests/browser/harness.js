@@ -1,18 +1,21 @@
 // Page side of the browser tests: builds editors on the benchmark bundle in lockstep mode (test
 // clock, injected input, GL spy; benchmark plan §4.6) and answers the runner's queries.
 import * as core from '../../packages/core/dist/index.bench.js';
-import { fullscreenPass, renderPass } from '../../packages/core/dist/gpu.bench.js';
+import { fullscreenPass, passBudget, renderPass } from '../../packages/core/dist/gpu.bench.js';
+import { lineNumbers } from '../../packages/core/dist/gutter.bench.js';
 // Imports 'glyphpad' itself; the page's import map points that at the bundle above.
 import * as motionBlurPlugin from '../../packages/motion-blur/dist/index.bench.js';
 
 const { Compartment, EditorView, GpuDevice, bench, history, inputHooks, inputIntents, SelectionBuilder, codeId, keystroke } = core;
 const { motionBlur } = motionBlurPlugin;
-const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/motion-blur/dist/index.bench.js'];
+const PLUGIN_BUNDLES = ['/packages/core/dist/index.bench.js', '/packages/core/dist/gpu.bench.js', '/packages/core/dist/gutter.bench.js', '/packages/motion-blur/dist/index.bench.js'];
+const { Decoration, decorations, domEventHandlers, exceptionSink, gutter, inputHandler, mouseSelectionStyle, renderLayer, SelectionSet, StateField, updateListener, ViewPlugin } = core;
 
 const FAMILY = 'JetBrains Mono Test';
 const clock = bench.useTestClock(document);
 const views = [];
 const effects = [];
+const extCompartments = [];
 let spies = [];
 /** `ctx.restored` at every setup of the probe pass. */
 const probeSetups = [];
@@ -34,11 +37,153 @@ const throwingPass = renderPass.of({
   },
 });
 
+/** What the extension-API test extensions saw (see `ext`). */
+const extLog = { errors: [], plugin: [], listener: [], dom: [], gutter: [], deviceSetups: 0, deviceDisposes: 0, fallback: 0, updates: 0, unsupported: [], budget: [] };
+
+const toggleBreakpoint = core.StateEffectType.define();
+const breakpoints = StateField.define({
+  create: () => new Set(),
+  update(set, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(toggleBreakpoint)) continue;
+      set = new Set(set);
+      if (set.has(e.value)) set.delete(e.value);
+      else set.add(e.value);
+    }
+    return set;
+  },
+});
+
+/** Mark styles and the ranges they cover in the `decos` sample: [style spec, from, to]. */
+const DECOS = [
+  [{ background: '#ffe08a' }, 0, 8],
+  [{ color: '#c00000' }, 9, 12],
+  [{ underline: 'squiggle', color: '#e01010' }, 30, 36],
+  [{ underline: 'solid', color: '#1060e0' }, 40, 46],
+  [{ strikethrough: true, color: '#606060' }, 50, 55],
+];
+
+/** A view plugin that records its lifecycle; with `dispatchOnEdit` it dispatches from `update`. */
+function probePlugin(opts = {}) {
+  return ViewPlugin.define((view) => {
+    extLog.plugin.push(['create', view.state.doc.length]);
+    return {
+      update(u) {
+        extLog.plugin.push(['update', u.transactions.length, u.docChanged, u.selectionSet, u.viewportChanged, u.focusChanged, u.configChanged]);
+        if (opts.dispatchOnEdit && u.docChanged) u.view.dispatch({ selection: { anchor: 0 } });
+        if (opts.throwAfter !== undefined && extLog.plugin.filter((e) => e[0] === 'update').length > opts.throwAfter) throw new Error('plugin update failed on purpose');
+      },
+      destroy() {
+        extLog.plugin.push(['destroy']);
+      },
+    };
+  });
+}
+
+/** Extension-API extensions by name, for `create({ ext })`. */
+const EXT = {
+  sink: () => exceptionSink.of((e, where) => extLog.errors.push([where, String(e?.message ?? e)])),
+  lines: () => lineNumbers(),
+  decos: () =>
+    decorations.of(
+      Decoration.set([
+        ...DECOS.map(([spec, from, to]) => ({ from, to, value: Decoration.mark(spec) })),
+        { from: 64, to: 64, value: Decoration.line({ background: '#e8f2ff' }) },
+      ]),
+    ),
+  layer: () =>
+    renderLayer.of({
+      under: true,
+      build(view, sink, first, last) {
+        for (let l = first; l <= last; l++) sink.cells(l, 4, 5, 0xd0d0d0ff, 2);
+      },
+    }),
+  probe: () => probePlugin(),
+  /** A plugin that only counts its updates (allocation tests: allocations inlined into the core would count). */
+  counter: () =>
+    ViewPlugin.define(() => ({
+      update() {
+        extLog.updates++;
+      },
+    })),
+  probeDispatch: () => probePlugin({ dispatchOnEdit: true }),
+  probeThrows: () => probePlugin({ throwAfter: 1 }),
+  listener: () => updateListener.of((u) => extLog.listener.push([u.transactions.length, u.docChanged, u.selectionSet])),
+  dom: () =>
+    domEventHandlers.of({
+      pointerdown(e) {
+        extLog.dom.push(e.type);
+        return api.domConsume === true;
+      },
+    }),
+  autoClose: () =>
+    inputHandler.of((view, from, to, text) => {
+      if (text !== '(') return false;
+      view.dispatch({ changes: { from, to, insert: '()' }, selection: { anchor: from + 1 } });
+      return true;
+    }),
+  selectAll: () =>
+    mouseSelectionStyle.of((view, e) => (e.ctrlKey && e.altKey ? { get: () => SelectionSet.range(0, view.state.doc.length) } : null)),
+  breakpoints: () => [
+    breakpoints,
+    gutter({
+      id: 'breakpoints',
+      width: 1,
+      lineDependent: false,
+      color: '#d01010',
+      lineText(view, line, out) {
+        if (!view.state.field(breakpoints).has(line)) return 0;
+        out[0] = 0x25cf;
+        return 1;
+      },
+      changed: (state, prev) => state.field(breakpoints) !== prev.field(breakpoints),
+      pointerdown(view, line) {
+        extLog.gutter.push(line);
+        view.dispatch({ effects: toggleBreakpoint.of(line) });
+        return true;
+      },
+    }),
+  ],
+  devicePass: () =>
+    renderPass.of({
+      id: 'device-scoped',
+      stage: 'scene:overlay',
+      setupDevice(dctx) {
+        extLog.deviceSetups++;
+        dctx.texture({ width: 4, height: 4 });
+      },
+      disposeDevice() {
+        extLog.deviceDisposes++;
+      },
+      setup(ctx) {
+        if (!ctx.device) throw new Error('no device context');
+      },
+      render() {},
+      fallback2d(ctx2d) {
+        extLog.fallback++;
+        ctx2d.fillStyle = 'rgba(255,0,0,0.25)';
+        ctx2d.fillRect(0, 0, 40, 40);
+      },
+    }),
+  slowPass: () => [
+    passBudget.of({ cpuMs: 0.01, autoDisable: true }),
+    renderPass.of({
+      id: 'slow',
+      stage: 'scene:overlay',
+      render() {
+        const end = performance.now() + 0.2;
+        while (performance.now() < end);
+      },
+    }),
+  ],
+};
+
 /** Extensions for a view's effect compartment: { blur: options | true, probe, broken, throws }. */
 function fx(spec) {
   if (!spec) return [];
   const out = [];
   if (spec.blur) out.push(motionBlur(spec.blur === true ? {} : spec.blur));
+  if (spec.budget) out.push(passBudget.of(spec.budget));
   if (spec.probe) out.push(probePass);
   if (spec.broken) out.push(brokenShader);
   if (spec.throws) out.push(throwingPass);
@@ -133,7 +278,7 @@ const isNative = (f) => Function.prototype.toString.call(f).includes('[native co
 
 const api = {
   bench: bench !== null,
-  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse }) {
+  async create({ doc, gen, width = 480, height = 240, left = 0, top = 0, shared = false, smooth = false, theme, size = 14, spy = true, hooks, intents, effects: fxSpec = null, mouse, ext = [], gpuPasses }) {
     await fontReady;
     if (gen) doc = gen.lines !== undefined ? genLines(gen.lines) : gen.repeat.repeat(gen.count);
     const parent = box(width, height, left, top);
@@ -149,6 +294,9 @@ const api = {
     const extensions = [history(), compartment.of(fx(fxSpec))];
     if (hooks) extensions.push(loggingHooks(hooks));
     if (intents !== undefined) extensions.push(inputIntents.of(intents));
+    const extCompartment = new Compartment();
+    extCompartments.push(extCompartment);
+    extensions.push(extCompartment.of(ext.map((n) => EXT[n]())));
     const view = new EditorView({
       parent,
       doc,
@@ -159,7 +307,10 @@ const api = {
       wheel: { smooth },
       theme,
       mouse,
+      gpuPasses,
     });
+    view.on('renderpassunsupported', (v) => extLog.unsupported.push(v.passEvent));
+    view.on('budgetexceeded', (v) => v.passEvent && extLog.budget.push(v.passEvent));
     view.on('contextmenu', (_v, info) => {
       api.menus.push({ pos: info.pos, inSelection: info.inSelection });
       info.event.preventDefault();
@@ -170,7 +321,39 @@ const api = {
     return views.length - 1;
   },
   settle,
-  /** Reconfigures view `i`'s effect compartment (see `fx`). */
+  /** Reconfigures view `i`'s extension-API compartment (see `EXT`). */
+  setExt(i, names) {
+    views[i].dispatch({ effects: extCompartments[i].reconfigure(names.map((n) => EXT[n]())) });
+    return settle();
+  },
+  /** Drains what the extension-API test extensions recorded. */
+  extLog() {
+    const out = JSON.parse(JSON.stringify(extLog));
+    for (const k of Object.keys(extLog)) if (Array.isArray(extLog[k])) extLog[k].length = 0;
+    extLog.deviceSetups = extLog.deviceDisposes = extLog.fallback = extLog.updates = 0;
+    return out;
+  },
+  /** Several dispatches before one frame. */
+  dispatchMany(i, n) {
+    for (let k = 0; k < n; k++) views[i].dispatch({ changes: { from: 0, insert: 'x' } });
+    return settle();
+  },
+  domConsume: false,
+  /** Page coordinates of the gutter at line `line`, `col` cells from the gutter's left edge. */
+  gutterPos(i, line, col = 0) {
+    const v = views[i];
+    const r = v.dom.getBoundingClientRect();
+    const s = v.surface;
+    const m = v.metrics;
+    return { x: r.left + (s.gutterX + (col + 0.5) * m.cellW) / m.dpr, y: r.top + (s.textY + (line + 0.5) * m.lineH - v.scrollTop * m.dpr) / m.dpr };
+  },
+  layout(i) {
+    const s = views[i].surface;
+    return { textX: s.textX, gutterX: s.gutterX, cellW: views[i].metrics.cellW, plugin: views[i].plugin !== undefined };
+  },
+  hasOverlay(i) {
+    return views[i].dom.querySelectorAll('canvas').length;
+  },
   setEffects(i, spec) {
     views[i].dispatch({ effects: effects[i].reconfigure(fx(spec)) });
   },

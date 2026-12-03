@@ -77,6 +77,20 @@ export interface TargetDesc {
 }
 
 /**
+ * @pluginSurface Device-scoped resources of one pass id (§7.6.6): created once per Device in
+ * `setupDevice`, shared by every view on it, and deleted when the last view stops using the pass.
+ */
+export interface DeviceContext {
+  readonly gl: WebGL2RenderingContext;
+  readonly caps: PassCaps;
+  /** True while `setupDevice` runs again after a context restore. */
+  readonly restored: boolean;
+  program(vs: string | null, fs: string): PassProgram;
+  buffer(): WebGLBuffer;
+  texture(desc: TextureDesc): PassTexture;
+}
+
+/**
  * @pluginSurface Owns and tracks every GPU resource of one pass on one view; they're deleted when the
  * pass leaves the configuration or the view is destroyed, and re-created by `setup` after a context
  * restore.
@@ -86,6 +100,8 @@ export interface PassContext {
   readonly gl: WebGL2RenderingContext;
   readonly caps: PassCaps;
   readonly view: EditorView;
+  /** The pass's Device-scoped resources (what `setupDevice` created). */
+  readonly device: DeviceContext;
   /** True while `setup` runs again after a context restore: targets start cleared. */
   readonly restored: boolean;
   /**
@@ -113,6 +129,10 @@ export interface RenderPassSpec {
   readonly region?: 'text' | 'all';
   /** Post only: scrollbars are drawn into the scene and processed too. Default false. */
   readonly includeChrome?: boolean;
+  /** Once per Device before the first `setup` on it, and again after a context restore (§7.6.6). */
+  setupDevice?(dctx: DeviceContext): void;
+  /** Extra cleanup when the last view on the Device stops using the pass. */
+  disposeDevice?(dctx: DeviceContext): void;
   /** Runs the first time the pass is enabled, and again after a context restore. */
   setup?(ctx: PassContext): void;
   /** Cheap per-frame gate, called in stage 7. Default: always on. */
@@ -122,6 +142,20 @@ export interface RenderPassSpec {
   resize?(ctx: PassContext, frame: FrameInfo): void;
   /** Extra cleanup; ctx resources are freed automatically. */
   dispose?(ctx: PassContext): void;
+  /** Without GPU passes (§7.5.6): a cheap approximation drawn on a 2D overlay in device px, cleared each frame. */
+  fallback2d?(ctx2d: CanvasRenderingContext2D, frame: FrameInfo): void;
+  /** Turn the pass off once it stays over its budget; overrides `passBudget`'s `autoDisable`. */
+  readonly autoDisable?: boolean;
+}
+
+/** Per-pass allowance per frame (§7.5.6). */
+export interface PassBudget {
+  /** CPU ms of `enabled` and `render`. Default 0.5. */
+  readonly cpuMs?: number;
+  /** GPU ms, where timer queries exist. Default 2. */
+  readonly gpuMs?: number;
+  /** Turn a pass off after it stays over budget. Default false. */
+  readonly autoDisable?: boolean;
 }
 
 export const STAGE_SCENE_BG = 0;

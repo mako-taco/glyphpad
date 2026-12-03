@@ -17,6 +17,12 @@
       "bench": "./dist/gpu.bench.js",
       "development": "./dist/gpu.dev.js",
       "default": "./dist/gpu.js"
+    },
+    "./gutter": {
+      "types": "./dist/types/gutter.d.ts",
+      "bench": "./dist/gutter.bench.js",
+      "development": "./dist/gutter.dev.js",
+      "default": "./dist/gutter.js"
     }
   },
   "files": [
@@ -26,6 +32,7 @@
     "build": "node ../../scripts/build-package.mjs ."
   },
   "buildEntries": [
-    "gpu"
+    "gpu",
+    "gutter"
   ]
 }
