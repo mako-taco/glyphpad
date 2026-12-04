@@ -46,8 +46,8 @@ jobs:
         run: pnpm size
       - name: API reports (api-extractor)
         run: pnpm api
-      - name: Demo build
-        run: pnpm demo:build -- --base=/glyphpad/
+      - name: Site build (includes the demo)
+        run: pnpm site:build -- --base=/glyphpad/
 
   browser:
     runs-on: ubuntu-latest
