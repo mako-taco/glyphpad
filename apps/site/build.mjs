@@ -215,12 +215,10 @@ const home = layout({
 <section class="block" id="compare"><div class="wrap">
   <p class="eyebrow">Try it yourself</p>
   <h2>Three editors, one ${lines10}-line file</h2>
-  <p class="intro">This is the file from our benchmarks: 10&nbsp;MB of JavaScript, highlighted by each editor's own JavaScript mode. Load it, then drag the scrollbars, jump to the middle and type. Each editor runs in its own frame and loads one after another, so the numbers below each pane are measured on your machine.</p>
+  <p class="intro">This is the file from our benchmarks: 10&nbsp;MB of JavaScript, highlighted by each editor's own JavaScript mode. Load it, then drag the scrollbars, scroll and type. Each editor runs in its own frame and loads one after another, so the numbers below each pane are measured on your machine.</p>
   <div class="compare-bar">
     <select data-size aria-label="File size"><option value="10" selected>10 MB · ${lines10} lines</option><option value="1">1 MB · 36,923 lines</option></select>
-    <button class="btn primary" data-load>Load the file into all three</button>
-    <button class="btn" data-jump disabled>Run the jump test</button>
-    <button class="btn" data-middle disabled>Put cursors in the middle</button>
+    <button class="btn primary" data-load>Start</button>
   </div>
   <p class="compare-note" data-note>Loading downloads Monaco and CodeMirror (about 4 MB) and builds three 10 MB documents, so it takes a few seconds.</p>
   <div class="panes">
@@ -232,13 +230,12 @@ const home = layout({
       .map(
         ([id, label, ver]) => `<div class="pane" data-pane="${id}" data-label="${label}">
       <div class="pane-head"><span class="dot" style="background:var(--ed-${id === 'codemirror' ? 'codemirror6' : id})"></span>${label}<span class="ver">${ver}</span></div>
-      <div class="pane-editor"><div class="placeholder">Press “Load the file into all three”</div></div>
+      <div class="pane-editor"><div class="placeholder">Press Start to load the file</div></div>
       <dl class="pane-stats">
         <div><dt>Load</dt><dd data-stat="load">–</dd></div>
         <div><dt>JS heap</dt><dd data-stat="heap">–</dd></div>
         <div><dt>DOM nodes</dt><dd data-stat="nodes">–</dd></div>
         <div><dt title="Frames over 1.5× your display's interval in the last 5 s">Drops (5 s)</dt><dd data-stat="live">–</dd></div>
-        <div><dt title="Dropped frames over 120 random jumps">Jump test</dt><dd data-stat="jump">–</dd></div>
       </dl>
     </div>`,
       )

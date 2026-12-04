@@ -7,10 +7,9 @@ import { FONT_FAMILY, FONT_SIZE, LINE_HEIGHT, install } from './frame.js';
 
 (self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorkerUrl: () => new URL('editor.worker.js', location.href).href };
 
-let ed: monaco.editor.IStandaloneCodeEditor;
 install({
   mount(parent, doc) {
-    ed = monaco.editor.create(parent, {
+    (window as unknown as { editor: unknown }).editor = monaco.editor.create(parent, {
       value: doc,
       language: 'javascript',
       theme: 'vs-dark',
@@ -23,14 +22,5 @@ install({
       largeFileOptimizations: false,
       minimap: { enabled: false },
     });
-  },
-  maxScrollTop: () => ed.getScrollHeight() - ed.getLayoutInfo().height,
-  setScrollTop: (px) => ed.setScrollTop(px),
-  cursorAtLineEnd(line) {
-    const model = ed.getModel() as monaco.editor.ITextModel;
-    const ln = line + 1;
-    ed.setPosition({ lineNumber: ln, column: model.getLineMaxColumn(ln) });
-    ed.revealLineInCenter(ln);
-    ed.focus();
   },
 });
