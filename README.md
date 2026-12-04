@@ -4,6 +4,17 @@ A framework-agnostic TypeScript library for high-performance code editing, rende
 
 **[Website, benchmarks and live comparison](https://mako-taco.github.io/glyphpad/)** · [Guide](https://mako-taco.github.io/glyphpad/docs/) · [Demo](https://mako-taco.github.io/glyphpad/demo/)
 
+## Documentation
+
+- [Overview and install](docs/guide/index.md)
+- [Usage](docs/guide/usage.md): creating an editor, transactions, configuration, themes, syntax highlighting, commands
+- [Writing plugins](docs/guide/plugins.md): the extension API
+- [Language servers](docs/guide/language-servers.md): `@glyphpad/lsp`
+- [Key bindings](docs/guide/keybindings.md): `@glyphpad/keys`
+- [GPU render passes](docs/guide/gpu-passes.md): `glyphpad/gpu`
+
+The guides are also published, rendered, at https://mako-taco.github.io/glyphpad/docs/.
+
 ## Plans
 
 - [Design and milestone plan](docs/plan.md)
@@ -14,10 +25,10 @@ A framework-agnostic TypeScript library for high-performance code editing, rende
 | Path | Contents |
 |---|---|
 | `packages/core` | `glyphpad`: text buffer (piece tree), change sets, transactions, selections, struct-of-arrays containers, memory-discipline infrastructure |
-| `packages/keys` | `@glyphpad/keys`: standalone keybinding library (scaffold) |
+| `packages/keys` | `@glyphpad/keys`: standalone keybinding library (VS Code `keybindings.json` format, when-clauses, chords, layers) with an editor adapter |
 | `packages/lsp` | `@glyphpad/lsp`: Language Server Protocol client (document sync, diagnostics, hover, go-to-definition) over Web Worker, WebSocket or MessagePort transports |
 | `packages/motion-blur` | `@glyphpad/motion-blur`: motion blur while scrolling, a GPU post pass on the public API |
-| `apps/demo` | Demo editor (scaffold until M4) |
+| `apps/demo` | Demo editor: VS Code keymap, command palette, large documents, Lezer and TextMate highlighting, the TypeScript language server, motion blur |
 | `apps/site` | The GitHub Pages site: landing page with benchmark results, a live glyphpad / CodeMirror 6 / Monaco comparison, the guide rendered from `docs/guide/*.md`, and the demo under `/demo/` |
 | `tools/lint-plugin-glyphpad-mem` | `mem/*` lint rules for the memory discipline (ESLint plugin API, run by oxlint) |
 | `spikes` | M0/M1b benchmarks and browser spikes |
