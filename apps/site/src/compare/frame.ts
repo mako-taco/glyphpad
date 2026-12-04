@@ -21,7 +21,7 @@ export type Command = { cmd: 'mount'; mb: number } | { cmd: 'jump'; frames: numb
 /** Messages to the parent page. */
 export type Report =
   | { type: 'ready' }
-  | { type: 'mounted'; loadMs: number; lines: number; nodes: number; heapMB: number | null }
+  | { type: 'mounted'; loadMs: number; lines: number; nodes: number }
   | { type: 'jumped'; frames: number; dropped: number; p95: number }
   | { type: 'live'; dropped: number };
 
@@ -114,8 +114,7 @@ export function install(adapter: Adapter): void {
       await afterPaint();
       const loadMs = performance.now() - t0;
       mounted = true;
-      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
-      post({ type: 'mounted', loadMs, lines, nodes: document.getElementsByTagName('*').length, heapMB: mem ? mem.usedJSHeapSize / 2 ** 20 : null });
+      post({ type: 'mounted', loadMs, lines, nodes: document.getElementsByTagName('*').length });
       busy = false;
       requestAnimationFrame(meter);
     } else if (m.cmd === 'jump' && mounted) {

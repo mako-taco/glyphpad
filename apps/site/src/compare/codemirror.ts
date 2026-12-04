@@ -16,7 +16,7 @@ install({
       '.cm-scroller': { fontFamily: `"${FONT_FAMILY}", monospace`, lineHeight: `${LINE_HEIGHT}px` },
     });
     const extensions = [lineNumbers(), foldGutter(), history(), drawSelection(), indentOnInput(), bracketMatching(), highlightActiveLine(), keymap.of([...defaultKeymap, ...historyKeymap]), javascript(), oneDark, font];
-    view = new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
+    view = (window as unknown as { editor: unknown }).editor = new EditorView({ parent, state: EditorState.create({ doc, extensions }) });
   },
   maxScrollTop: () => view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight,
   setScrollTop: (px) => {

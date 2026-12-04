@@ -237,7 +237,6 @@ const home = layout({
       <div class="pane-editor"><div class="placeholder">Press Start to load the file</div></div>
       <dl class="pane-stats">
         <div><dt>Load</dt><dd data-stat="load">–</dd></div>
-        <div><dt>JS heap</dt><dd data-stat="heap">–</dd></div>
         <div><dt>DOM nodes</dt><dd data-stat="nodes">–</dd></div>
         <div><dt title="Frames over 1.5× your display's interval in the last 5 s, counted while you scroll or type in this editor">Drops (5 s)</dt><dd data-stat="live">–</dd></div>
         <div><dt title="Dropped frames over 120 random jumps">Jump test</dt><dd data-stat="jump">–</dd></div>
@@ -246,7 +245,7 @@ const home = layout({
       )
       .join('\n    ')}
   </div>
-  <p class="compare-fine">Monaco runs with <code>largeFileOptimizations: false</code>. By default it turns highlighting off above 300k lines, so on the 10&nbsp;MB file it would show plain text. Its minimap is off to give it more room. JS heap needs a Chromium browser and includes garbage that hasn't been collected yet. CodeMirror 6 shows a far-away part of a large file as plain text until its background parse catches up; that's expected, not a bug in this page.</p>
+  <p class="compare-fine">Monaco runs with <code>largeFileOptimizations: false</code>. By default it turns highlighting off above 300k lines, so on the 10&nbsp;MB file it would show plain text. Its minimap is off to give it more room. There's no per-editor memory figure here: the three panes share one JavaScript heap, so the browser can't say which editor owns what. See the memory chart below, measured with each editor on its own page. CodeMirror 6 shows a far-away part of a large file as plain text until its background parse catches up; that's expected, not a bug in this page.</p>
 </div></section>
 
 <section class="block" id="benchmarks"><div class="wrap">

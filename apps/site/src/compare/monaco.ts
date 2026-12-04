@@ -10,7 +10,7 @@ import { FONT_FAMILY, FONT_SIZE, LINE_HEIGHT, install } from './frame.js';
 let ed: monaco.editor.IStandaloneCodeEditor;
 install({
   mount(parent, doc) {
-    ed = monaco.editor.create(parent, {
+    ed = (window as unknown as { editor: unknown }).editor = monaco.editor.create(parent, {
       value: doc,
       language: 'javascript',
       theme: 'vs-dark',
