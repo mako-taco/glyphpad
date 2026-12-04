@@ -69,11 +69,23 @@ export function install(adapter: Adapter): void {
   let busy = false;
   let mounted = false;
 
-  // Live meter: frames that took over 1.5 display intervals in the last 5 s, while the page is busy.
+  // Live meter: frames that took over 1.5 display intervals in the last 5 s, counted only while
+  // this pane is being used. The three panes share the page's main thread, so when one editor is
+  // busy every pane's frames are late; without this, scrolling one editor would charge its dropped
+  // frames to the other two.
   const drops: number[] = [];
   let last = 0;
+  let lastInput = -Infinity;
+  const touched = (): void => {
+    lastInput = performance.now();
+  };
+  for (const type of ['wheel', 'pointerdown', 'pointermove', 'keydown', 'scroll', 'touchmove'] as const) {
+    addEventListener(type, (e) => {
+      if (type !== 'pointermove' || (e as PointerEvent).buttons) touched();
+    }, { capture: true, passive: true });
+  }
   const meter = (t: number): void => {
-    if (last && !busy && t - last > period * 1.5 && t - last < 1000) drops.push(t);
+    if (last && !busy && t - last > period * 1.5 && t - last < 1000 && t - lastInput < 500) drops.push(t);
     last = t;
     requestAnimationFrame(meter);
   };

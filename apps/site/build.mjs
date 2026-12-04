@@ -235,7 +235,7 @@ const home = layout({
         <div><dt>Load</dt><dd data-stat="load">–</dd></div>
         <div><dt>JS heap</dt><dd data-stat="heap">–</dd></div>
         <div><dt>DOM nodes</dt><dd data-stat="nodes">–</dd></div>
-        <div><dt title="Frames over 1.5× your display's interval in the last 5 s">Drops (5 s)</dt><dd data-stat="live">–</dd></div>
+        <div><dt title="Frames over 1.5× your display's interval in the last 5 s, counted while you scroll or type in this editor">Drops (5 s)</dt><dd data-stat="live">–</dd></div>
       </dl>
     </div>`,
       )
