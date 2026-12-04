@@ -222,6 +222,7 @@ const home = layout({
   <div class="compare-bar">
     <select data-size aria-label="File size"><option value="10" selected>10 MB · ${lines10} lines</option><option value="1">1 MB · 36,923 lines</option></select>
     <button class="btn primary" data-load>Start</button>
+    <button class="btn" data-jump disabled>Run the jump test</button>
   </div>
   <p class="compare-note" data-note>Loading downloads Monaco and CodeMirror (about 4 MB) and builds three 10 MB documents, so it takes a few seconds.</p>
   <div class="panes">
@@ -239,6 +240,7 @@ const home = layout({
         <div><dt>JS heap</dt><dd data-stat="heap">–</dd></div>
         <div><dt>DOM nodes</dt><dd data-stat="nodes">–</dd></div>
         <div><dt title="Frames over 1.5× your display's interval in the last 5 s, counted while you scroll or type in this editor">Drops (5 s)</dt><dd data-stat="live">–</dd></div>
+        <div><dt title="Dropped frames over 120 random jumps">Jump test</dt><dd data-stat="jump">–</dd></div>
       </dl>
     </div>`,
       )
