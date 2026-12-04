@@ -13,8 +13,6 @@ interface Pane {
 const root = document.getElementById('compare') as HTMLElement;
 const sizeSel = root.querySelector<HTMLSelectElement>('[data-size]') as HTMLSelectElement;
 const loadBtn = root.querySelector<HTMLButtonElement>('[data-load]') as HTMLButtonElement;
-const jumpBtn = root.querySelector<HTMLButtonElement>('[data-jump]') as HTMLButtonElement;
-const middleBtn = root.querySelector<HTMLButtonElement>('[data-middle]') as HTMLButtonElement;
 const note = root.querySelector<HTMLElement>('[data-note]') as HTMLElement;
 
 const fmt = (n: number, d = 0): string => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -66,7 +64,7 @@ const send = (p: Pane, c: Command): void => p.frame.contentWindow?.postMessage(c
 async function load(): Promise<void> {
   const mb = Number(sizeSel.value);
   root.classList.add('busy', 'started');
-  loadBtn.disabled = jumpBtn.disabled = middleBtn.disabled = sizeSel.disabled = true;
+  loadBtn.disabled = sizeSel.disabled = true;
   // The iframes are created on the first load, so the page doesn't download three editors up front.
   createPanes();
   for (const p of panes) {
@@ -81,32 +79,10 @@ async function load(): Promise<void> {
     setStat(p, 'nodes', fmt(r.nodes));
     root.dataset.lines = String(r.lines);
   }
-  note.textContent = `${fmt(Number(root.dataset.lines))} lines of JavaScript in each editor. Scroll, drag the scrollbar, type, or run the jump test.`;
+  note.textContent = `${fmt(Number(root.dataset.lines))} lines of JavaScript in each editor. Scroll, drag the scrollbar and type.`;
   root.classList.remove('busy');
-  loadBtn.textContent = 'Reload';
-  loadBtn.disabled = jumpBtn.disabled = middleBtn.disabled = sizeSel.disabled = false;
+  loadBtn.disabled = sizeSel.disabled = false;
 }
 
-async function jump(): Promise<void> {
-  root.classList.add('busy');
-  jumpBtn.disabled = loadBtn.disabled = middleBtn.disabled = sizeSel.disabled = true;
-  const frames = 120;
-  for (const p of panes) {
-    note.textContent = `Jump test: ${frames} random scroll positions, one per frame, in ${p.frame.title.replace(' editor', '')}…`;
-    p.frame.parentElement?.classList.add('testing');
-    send(p, { cmd: 'jump', frames });
-    const r = (await p.wait('jumped')) as Extract<Report, { type: 'jumped' }>;
-    p.frame.parentElement?.classList.remove('testing');
-    setStat(p, 'jump', `${r.dropped} / ${r.frames}`, r.dropped > 0);
-  }
-  note.textContent = 'Jump test done. "Dropped" counts frames that took over 1.5× your display\'s frame interval.';
-  root.classList.remove('busy');
-  jumpBtn.disabled = loadBtn.disabled = middleBtn.disabled = sizeSel.disabled = false;
-}
 
 loadBtn.addEventListener('click', () => void load());
-jumpBtn.addEventListener('click', () => void jump());
-middleBtn.addEventListener('click', () => {
-  for (const p of panes) send(p, { cmd: 'middle' });
-  note.textContent = 'Each cursor is at the end of the middle line. Click into a pane and start typing.';
-});

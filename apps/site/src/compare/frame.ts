@@ -8,10 +8,6 @@ import { largeScript } from '@demo/docs';
 export interface Adapter {
   /** Creates the editor in `parent` with `doc`, JavaScript highlighting and a dark theme. */
   mount(parent: HTMLElement, doc: string): void | Promise<void>;
-  maxScrollTop(): number;
-  setScrollTop(px: number): void;
-  /** Puts the cursor at the end of the 0-based line, scrolls it to the middle and focuses. */
-  cursorAtLineEnd(line: number): void;
 }
 
 export const FONT_FAMILY = 'JetBrains Mono';
@@ -19,12 +15,11 @@ export const FONT_SIZE = 13;
 export const LINE_HEIGHT = 19;
 
 /** Messages from the parent page. */
-export type Command = { cmd: 'mount'; mb: number } | { cmd: 'jump'; frames: number } | { cmd: 'middle' };
+export type Command = { cmd: 'mount'; mb: number };
 /** Messages to the parent page. */
 export type Report =
   | { type: 'ready' }
   | { type: 'mounted'; loadMs: number; lines: number; nodes: number; heapMB: number | null }
-  | { type: 'jumped'; frames: number; dropped: number; p95: number }
   | { type: 'live'; dropped: number };
 
 const raf = (): Promise<number> => new Promise((r) => requestAnimationFrame(r));
@@ -73,7 +68,6 @@ export function install(adapter: Adapter): void {
   let period = 16.7;
   let busy = false;
   let mounted = false;
-  let lineCount = 0;
 
   // Live meter: frames that took over 1.5 display intervals in the last 5 s, while the page is busy.
   const drops: number[] = [];
@@ -105,29 +99,10 @@ export function install(adapter: Adapter): void {
       await afterPaint();
       const loadMs = performance.now() - t0;
       mounted = true;
-      lineCount = lines;
       const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       post({ type: 'mounted', loadMs, lines, nodes: document.getElementsByTagName('*').length, heapMB: mem ? mem.usedJSHeapSize / 2 ** 20 : null });
       busy = false;
       requestAnimationFrame(meter);
-    } else if (m.cmd === 'jump' && mounted) {
-      // A new random scroll position every frame: a scrollbar drag or go-to-line across the file.
-      busy = true;
-      let s = 12345;
-      const rand = (): number => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32);
-      const max = adapter.maxScrollTop();
-      const ts: number[] = [await raf()];
-      for (let i = 0; i < m.frames; i++) {
-        adapter.setScrollTop(Math.floor(rand() * max));
-        ts.push(await raf());
-      }
-      const d = ts.slice(1).map((t, i) => t - (ts[i] as number));
-      const sorted = [...d].sort((a, b) => a - b);
-      post({ type: 'jumped', frames: m.frames, dropped: d.filter((x) => x > period * 1.5).length, p95: sorted[Math.floor(sorted.length * 0.95)] ?? 0 });
-      last = 0;
-      busy = false;
-    } else if (m.cmd === 'middle' && mounted) {
-      adapter.cursorAtLineEnd(Math.floor(lineCount / 2));
     }
   });
   post({ type: 'ready' });
