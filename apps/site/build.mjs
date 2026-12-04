@@ -198,7 +198,7 @@ const home = layout({
 <section class="hero"><div class="wrap">
   <span class="badge">pre-alpha · TypeScript · WebGL2</span>
   <h1>The web-based code editor that <em>never drops a frame</em></h1>
-  <p class="lede">glyphpad draws code on the GPU instead of building it out of DOM nodes. It opens, scrolls and types through a ${lines10}-line file faster than Monaco, CodeMirror 6 and Ace, with less memory. Don't take our word for it: try all three side by side below.</p>
+  <p class="lede">glyphpad draws code on the GPU instead of building it out of DOM nodes. It opens, scrolls and types through huge files faster than Monaco, CodeMirror 6 and Ace, with less memory. Don't take our word for it: try all three side by side below.</p>
   <div class="cta">
     <a class="btn primary" href="#compare">Try it against Monaco and CodeMirror</a>
     <a class="btn" href="${url('docs/')}">Read the guide</a>
