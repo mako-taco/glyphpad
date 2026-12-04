@@ -2,6 +2,9 @@
 // same benchmark file. Editors load and run tests one at a time so they don't compete for frames.
 import type { Command, Report } from './frame.js';
 
+/** The site build's id, so the frames' pages aren't served stale from the browser cache. */
+declare const __BUILD__: string;
+
 interface Pane {
   id: string;
   frame: HTMLIFrameElement;
@@ -13,6 +16,7 @@ interface Pane {
 const root = document.getElementById('compare') as HTMLElement;
 const sizeSel = root.querySelector<HTMLSelectElement>('[data-size]') as HTMLSelectElement;
 const loadBtn = root.querySelector<HTMLButtonElement>('[data-load]') as HTMLButtonElement;
+const jumpBtn = root.querySelector<HTMLButtonElement>('[data-jump]') as HTMLButtonElement;
 const note = root.querySelector<HTMLElement>('[data-note]') as HTMLElement;
 
 const fmt = (n: number, d = 0): string => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -31,7 +35,7 @@ function createPanes(): void {
     slot.querySelector('iframe')?.remove();
     const frame = document.createElement('iframe');
     frame.title = `${el.dataset.label} editor`;
-    frame.src = new URL(`compare/${id}.html`, document.baseURI).href;
+    frame.src = new URL(`compare/${id}.html?v=${__BUILD__}`, document.baseURI).href;
     slot.appendChild(frame);
     const stats = el.querySelector('.pane-stats') as HTMLElement;
     for (const s of stats.querySelectorAll<HTMLElement>('[data-stat]')) {
@@ -64,7 +68,7 @@ const send = (p: Pane, c: Command): void => p.frame.contentWindow?.postMessage(c
 async function load(): Promise<void> {
   const mb = Number(sizeSel.value);
   root.classList.add('busy', 'started');
-  loadBtn.disabled = sizeSel.disabled = true;
+  loadBtn.disabled = jumpBtn.disabled = sizeSel.disabled = true;
   // The iframes are created on the first load, so the page doesn't download three editors up front.
   createPanes();
   for (const p of panes) {
@@ -79,10 +83,28 @@ async function load(): Promise<void> {
     setStat(p, 'nodes', fmt(r.nodes));
     root.dataset.lines = String(r.lines);
   }
-  note.textContent = `${fmt(Number(root.dataset.lines))} lines of JavaScript in each editor. Scroll, drag the scrollbar and type.`;
+  note.textContent = `${fmt(Number(root.dataset.lines))} lines of JavaScript in each editor. Scroll, drag the scrollbar, type, or run the jump test.`;
   root.classList.remove('busy');
-  loadBtn.disabled = sizeSel.disabled = false;
+  loadBtn.disabled = jumpBtn.disabled = sizeSel.disabled = false;
 }
 
 
+async function jump(): Promise<void> {
+  root.classList.add('busy');
+  loadBtn.disabled = jumpBtn.disabled = sizeSel.disabled = true;
+  const frames = 120;
+  for (const p of panes) {
+    note.textContent = `Jump test: ${frames} random scroll positions, one per frame, in ${p.frame.title.replace(' editor', '')}…`;
+    p.frame.parentElement?.classList.add('testing');
+    send(p, { cmd: 'jump', frames });
+    const r = (await p.wait('jumped')) as Extract<Report, { type: 'jumped' }>;
+    p.frame.parentElement?.classList.remove('testing');
+    setStat(p, 'jump', `${r.dropped} / ${r.frames}`, r.dropped > 0);
+  }
+  note.textContent = 'Jump test done. "Dropped" counts frames that took over 1.5× your display\'s frame interval.';
+  root.classList.remove('busy');
+  loadBtn.disabled = jumpBtn.disabled = sizeSel.disabled = false;
+}
+
 loadBtn.addEventListener('click', () => void load());
+jumpBtn.addEventListener('click', () => void jump());

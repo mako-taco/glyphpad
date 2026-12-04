@@ -8,6 +8,8 @@ import { largeScript } from '@demo/docs';
 export interface Adapter {
   /** Creates the editor in `parent` with `doc`, JavaScript highlighting and a dark theme. */
   mount(parent: HTMLElement, doc: string): void | Promise<void>;
+  maxScrollTop(): number;
+  setScrollTop(px: number): void;
 }
 
 export const FONT_FAMILY = 'JetBrains Mono';
@@ -15,11 +17,12 @@ export const FONT_SIZE = 13;
 export const LINE_HEIGHT = 19;
 
 /** Messages from the parent page. */
-export type Command = { cmd: 'mount'; mb: number };
+export type Command = { cmd: 'mount'; mb: number } | { cmd: 'jump'; frames: number };
 /** Messages to the parent page. */
 export type Report =
   | { type: 'ready' }
   | { type: 'mounted'; loadMs: number; lines: number; nodes: number; heapMB: number | null }
+  | { type: 'jumped'; frames: number; dropped: number; p95: number }
   | { type: 'live'; dropped: number };
 
 const raf = (): Promise<number> => new Promise((r) => requestAnimationFrame(r));
@@ -69,11 +72,23 @@ export function install(adapter: Adapter): void {
   let busy = false;
   let mounted = false;
 
-  // Live meter: frames that took over 1.5 display intervals in the last 5 s, while the page is busy.
+  // Live meter: frames that took over 1.5 display intervals in the last 5 s, counted only while
+  // this pane is being used. The three panes share the page's main thread, so when one editor is
+  // busy every pane's frames are late; without this, scrolling one editor would charge its dropped
+  // frames to the other two.
   const drops: number[] = [];
   let last = 0;
+  let lastInput = -Infinity;
+  const touched = (): void => {
+    lastInput = performance.now();
+  };
+  for (const type of ['wheel', 'pointerdown', 'pointermove', 'keydown', 'scroll', 'touchmove'] as const) {
+    addEventListener(type, (e) => {
+      if (type !== 'pointermove' || (e as PointerEvent).buttons) touched();
+    }, { capture: true, passive: true });
+  }
   const meter = (t: number): void => {
-    if (last && !busy && t - last > period * 1.5 && t - last < 1000) drops.push(t);
+    if (last && !busy && t - last > period * 1.5 && t - last < 1000 && t - lastInput < 500) drops.push(t);
     last = t;
     requestAnimationFrame(meter);
   };
@@ -103,6 +118,22 @@ export function install(adapter: Adapter): void {
       post({ type: 'mounted', loadMs, lines, nodes: document.getElementsByTagName('*').length, heapMB: mem ? mem.usedJSHeapSize / 2 ** 20 : null });
       busy = false;
       requestAnimationFrame(meter);
+    } else if (m.cmd === 'jump' && mounted) {
+      // A new random scroll position every frame: a scrollbar drag or go-to-line across the file.
+      busy = true;
+      let seed = 12345;
+      const rand = (): number => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+      const max = adapter.maxScrollTop();
+      const ts: number[] = [await raf()];
+      for (let i = 0; i < m.frames; i++) {
+        adapter.setScrollTop(Math.floor(rand() * max));
+        ts.push(await raf());
+      }
+      const d = ts.slice(1).map((t, i) => t - (ts[i] as number));
+      const sorted = [...d].sort((a, b) => a - b);
+      post({ type: 'jumped', frames: m.frames, dropped: d.filter((x) => x > period * 1.5).length, p95: sorted[Math.floor(sorted.length * 0.95)] ?? 0 });
+      last = 0;
+      busy = false;
     }
   });
   post({ type: 'ready' });

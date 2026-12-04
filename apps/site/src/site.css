@@ -87,8 +87,9 @@ section.block .intro { color: var(--muted); font-size: 18px; max-width: 760px; m
 .pane-editor { position: relative; height: 460px; }
 .pane-editor iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .pane-editor .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font: 13px var(--mono); text-align: center; padding: 24px; }
-.pane-editor.loading::after { content: 'loading…'; position: absolute; top: 10px; right: 12px; font: 12px var(--mono); color: #fff; background: rgb(0 0 0 / 0.6); padding: 3px 8px; border-radius: 6px; }
-.pane-stats { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg-2); border-top: 1px solid var(--border); font-size: 12px; }
+.pane-editor.loading::after, .pane-editor.testing::after { content: 'loading…'; position: absolute; top: 10px; right: 12px; font: 12px var(--mono); color: #fff; background: rgb(0 0 0 / 0.6); padding: 3px 8px; border-radius: 6px; }
+.pane-editor.testing::after { content: 'jump test running…'; }
+.pane-stats { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--bg-2); border-top: 1px solid var(--border); font-size: 12px; }
 .pane-stats div { min-width: 0; padding: 8px 8px; border-right: 1px solid var(--border); }
 .pane-stats div:last-child { border-right: 0; }
 .pane-stats dt { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
