@@ -1,6 +1,6 @@
 # @glyphpad/lsp
 
-Plug existing language servers into glyphpad over the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). Built only on glyphpad's public API.
+Plug existing language servers into glyphpad over the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/). Built only on glyphpad's public API. The full guide is [docs/guide/language-servers.md](../../docs/guide/language-servers.md).
 
 - **Document sync**: `didOpen`, incremental `didChange` from the transaction's change set (full text when the server asks for it), `didClose`.
 - **Diagnostics**: squiggles by severity, drawn in a render layer, mapped through edits until the server publishes again; listed in the hover tooltip.
