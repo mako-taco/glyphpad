@@ -11,7 +11,7 @@ let view: EditorView;
 install({
   mount(parent, doc) {
     const state = EditorState.create({ doc, extensions: [basicSetup, lezer({ parser, name: 'javascript', lineComment: '//' }), dark] });
-    view = new EditorView({ parent, state, theme: darkTheme, font: { family: `"${FONT_FAMILY}", monospace`, size: FONT_SIZE, lineHeight: LINE_HEIGHT / FONT_SIZE } });
+    view = (window as unknown as { editor: unknown }).editor = new EditorView({ parent, state, theme: darkTheme, font: { family: `"${FONT_FAMILY}", monospace`, size: FONT_SIZE, lineHeight: LINE_HEIGHT / FONT_SIZE } });
   },
   maxScrollTop: () => view.maxScrollTop,
   setScrollTop: (px) => view.scrollTo({ top: px }),

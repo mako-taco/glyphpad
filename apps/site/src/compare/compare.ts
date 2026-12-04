@@ -79,7 +79,6 @@ async function load(): Promise<void> {
     const r = (await p.wait('mounted')) as Extract<Report, { type: 'mounted' }>;
     p.frame.parentElement?.classList.remove('loading');
     setStat(p, 'load', `${fmt(r.loadMs)} ms`);
-    setStat(p, 'heap', r.heapMB === null ? 'n/a' : `${fmt(r.heapMB)} MB`);
     setStat(p, 'nodes', fmt(r.nodes));
     root.dataset.lines = String(r.lines);
   }
