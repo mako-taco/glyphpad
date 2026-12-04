@@ -2,6 +2,7 @@ import type { ChangeSpec } from '../state/change-set.js';
 import { SelectionBuilder, SelectionSet } from '../state/selection.js';
 import { Transaction } from '../state/transaction.js';
 import { CLIPBOARD_MIME, copyPayload, cutSpec, pasteSpec, readPayload, type ClipboardPayload } from './clipboard.js';
+import { detectPlatform } from './context-keys.js';
 import type { EditorView } from './editor-view.js';
 import {
   COMPOSITION_END,
@@ -28,6 +29,31 @@ const CONTEXT_CHARS = 1000;
 /** Selections longer than this aren't mirrored; the textarea holds a placeholder instead. */
 const MAX_MIRRORED = 20_000;
 const PLACEHOLDER = '\u00a0';
+
+let isMac: boolean | undefined;
+
+/**
+ * Native caret motions that would stop at the edge of the context window instead of their real
+ * target: the platform's document start/end keys and page keys. Unbound, they run these commands.
+ * Returns the command id for `e`, or null.
+ * @internal
+ */
+export function windowEdgeMotion(e: Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey'>, mac: boolean): string | null {
+  if (e.altKey) return null;
+  const sel = e.shiftKey ? 'select' : 'cursor';
+  // macOS: Cmd+Up/Down. Elsewhere: Ctrl+Home/End.
+  const docKeys = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  if (docKeys) {
+    const k = mac ? e.key : e.key === 'Home' ? 'ArrowUp' : e.key === 'End' ? 'ArrowDown' : '';
+    if (k === 'ArrowUp') return `editor.${sel}DocStart`;
+    if (k === 'ArrowDown') return `editor.${sel}DocEnd`;
+    return null;
+  }
+  if (e.ctrlKey || e.metaKey) return null;
+  if (e.key === 'PageUp') return `editor.${sel}PageUp`;
+  if (e.key === 'PageDown') return `editor.${sel}PageDown`;
+  return null;
+}
 
 /** Intents the browser applies to the textarea itself; the core reconciles their result. */
 const NATIVE_INTENTS = new Set(['insertCompositionText', 'deleteCompositionText', 'insertFromComposition', 'deleteByComposition']);
@@ -314,6 +340,16 @@ export class InputController {
       if (fn && fn.call(h, e, view, info)) {
         e.preventDefault();
         return;
+      }
+    }
+    // The textarea only holds a few lines around the cursor, so the platform's own document and
+    // page motions would stop at the edge of that window. Run the real motion instead.
+    if (down && !info.composing && view.state.facet(nativeSelectionSync)) {
+      isMac ??= detectPlatform() === 'mac';
+      const id = windowEdgeMotion(e, isMac);
+      if (id !== null) {
+        e.preventDefault();
+        view.exec(id);
       }
     }
   }
