@@ -92,6 +92,15 @@ importers:
       '@codemirror/view':
         specifier: ^6.44.2
         version: 6.44.2
+      '@glyphpad/keys':
+        specifier: workspace:*
+        version: link:../../packages/keys
+      '@glyphpad/lsp':
+        specifier: workspace:*
+        version: link:../../packages/lsp
+      '@glyphpad/motion-blur':
+        specifier: workspace:*
+        version: link:../../packages/motion-blur
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5

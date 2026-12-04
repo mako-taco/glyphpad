@@ -196,7 +196,7 @@ const home = layout({
   title: 'glyphpad: a GPU-rendered code editor for the web',
   description: `glyphpad is a TypeScript code editor drawn on a WebGL2 canvas. Open, scroll and type in a ${lines10}-line file without dropping frames. Compare it live against Monaco and CodeMirror 6.`,
   current: 'home',
-  scripts: ['charts.js', 'compare.js'],
+  scripts: ['charts.js', 'compare.js', 'playground.js'],
   body: `
 <section class="hero"><div class="wrap">
   <span class="badge">pre-alpha · TypeScript · WebGL2</span>
@@ -227,7 +227,7 @@ const home = layout({
   <p class="compare-note" data-note>Loading downloads Monaco and CodeMirror (about 4 MB) and builds three 10 MB documents, so it takes a few seconds.</p>
   <div class="panes">
     ${[
-      ['glyphpad', 'glyphpad', 'WebGL2'],
+      ['glyphpad', 'glyphpad', 'WebGL2 · motion blur'],
       ['codemirror', 'CodeMirror 6', '6.44'],
       ['monaco', 'Monaco', '0.58'],
     ]
@@ -245,7 +245,17 @@ const home = layout({
       )
       .join('\n    ')}
   </div>
-  <p class="compare-fine">Monaco runs with <code>largeFileOptimizations: false</code>. By default it turns highlighting off above 300k lines, so on the 10&nbsp;MB file it would show plain text. Its minimap is off to give it more room. There's no per-editor memory figure here: the three panes share one JavaScript heap, so the browser can't say which editor owns what. See the memory chart below, measured with each editor on its own page. CodeMirror 6 shows a far-away part of a large file as plain text until its background parse catches up; that's expected, not a bug in this page.</p>
+  <p class="compare-fine">glyphpad has motion blur on (<code>@glyphpad/motion-blur</code>); the benchmark numbers below were measured without it. Monaco runs with <code>largeFileOptimizations: false</code>. By default it turns highlighting off above 300k lines, so on the 10&nbsp;MB file it would show plain text. Its minimap is off to give it more room. There's no per-editor memory figure here: the three panes share one JavaScript heap, so the browser can't say which editor owns what. See the memory chart below, measured with each editor on its own page. CodeMirror 6 shows a far-away part of a large file as plain text until its background parse catches up; that's expected, not a bug in this page.</p>
+</div></section>
+
+<section class="block" id="language-features"><div class="wrap">
+  <p class="eyebrow">Language features</p>
+  <h2>A real language server, in the browser</h2>
+  <p class="intro">This editor is talking to the TypeScript compiler running in a Web Worker, through <code>@glyphpad/lsp</code>. Hover a name for its type, press F12 or Cmd/Ctrl+click to jump to a definition, and fix the error at the bottom. The VS Code keymap from <code>@glyphpad/keys</code> is on too, and motion blur kicks in when you scroll fast.</p>
+  <div class="playground" id="playground" data-root="${url()}">
+    <div class="pane-head"><span class="dot" style="background:var(--ed-glyphpad)"></span>route.ts<span class="ver" data-lsp-status>starting the language server…</span></div>
+    <div class="playground-editor"><div class="placeholder">Loading the editor…</div></div>
+  </div>
 </div></section>
 
 <section class="block" id="benchmarks"><div class="wrap">
@@ -384,7 +394,7 @@ const glyphpadAlias = {
   },
 };
 await build({
-  entryPoints: { charts: join(dir, 'src/charts.ts'), compare: join(dir, 'src/compare/compare.ts'), 'compare/glyphpad': join(dir, 'src/compare/glyphpad.ts'), 'compare/codemirror': join(dir, 'src/compare/codemirror.ts'), 'compare/monaco': join(dir, 'src/compare/monaco.ts') },
+  entryPoints: { charts: join(dir, 'src/charts.ts'), playground: join(dir, 'src/playground.ts'), compare: join(dir, 'src/compare/compare.ts'), 'compare/glyphpad': join(dir, 'src/compare/glyphpad.ts'), 'compare/codemirror': join(dir, 'src/compare/codemirror.ts'), 'compare/monaco': join(dir, 'src/compare/monaco.ts') },
   outdir: out,
   bundle: true,
   format: 'esm',

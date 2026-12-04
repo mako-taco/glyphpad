@@ -97,6 +97,11 @@ section.block .intro { color: var(--muted); font-size: 18px; max-width: 760px; m
 .pane-stats dd.bad { color: var(--bad); }
 .compare-fine { color: var(--faint); font-size: 13px; margin-top: 16px; max-width: 900px; }
 
+/* Language-features editor */
+.playground { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #1e1e1e; }
+.playground-editor { position: relative; height: 520px; }
+.playground-editor .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font: 13px var(--mono); }
+
 /* Charts: horizontal bars, one measure per chart, bars carry editor identity, rows are direct-labeled. */
 .legend { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 24px; font-size: 14px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
