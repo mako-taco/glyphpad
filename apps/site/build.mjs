@@ -214,7 +214,7 @@ const home = layout({
 
 <section class="block" id="compare"><div class="wrap">
   <p class="eyebrow">Try it yourself</p>
-  <h2>Three editors, one ${lines10}-line file</h2>
+  <h2>Head-to-head comparison on a 367k line JS file</h2>
   <p class="intro">This is the file from our benchmarks: 10&nbsp;MB of JavaScript, highlighted by each editor's own JavaScript mode. Load it, then drag the scrollbars, scroll and type. Each editor runs in its own frame and loads one after another, so the numbers below each pane are measured on your machine.</p>
   <div class="compare-bar">
     <select data-size aria-label="File size"><option value="10" selected>10 MB · ${lines10} lines</option><option value="1">1 MB · 36,923 lines</option></select>
