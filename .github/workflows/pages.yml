@@ -35,12 +35,12 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build the demo for https://<owner>.github.io/glyphpad/
-        run: pnpm demo:build --base=/glyphpad/
+      - name: Build the site (landing page, live comparison, guide, demo) for https://<owner>.github.io/glyphpad/
+        run: pnpm site:build --base=/glyphpad/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/demo/dist
+          path: apps/site/dist
 
   deploy:
     needs: build

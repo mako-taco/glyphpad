@@ -2,6 +2,8 @@
 
 A framework-agnostic TypeScript library for high-performance code editing, rendered on a WebGL2 canvas over a fixed-width monospace grid. Pre-alpha: milestones M0 (foundations and spikes), M1 (model and data containers) and M1b (extensions, history and headless commands) are in progress.
 
+**[Website, benchmarks and live comparison](https://mako-taco.github.io/glyphpad/)** · [Guide](https://mako-taco.github.io/glyphpad/docs/) · [Demo](https://mako-taco.github.io/glyphpad/demo/)
+
 ## Documentation
 
 - [Overview and install](docs/guide/index.md)
@@ -27,6 +29,7 @@ The guides are also published, rendered, at https://mako-taco.github.io/glyphpad
 | `packages/lsp` | `@glyphpad/lsp`: Language Server Protocol client (document sync, diagnostics, hover, go-to-definition) over Web Worker, WebSocket or MessagePort transports |
 | `packages/motion-blur` | `@glyphpad/motion-blur`: motion blur while scrolling, a GPU post pass on the public API |
 | `apps/demo` | Demo editor: VS Code keymap, command palette, large documents, Lezer and TextMate highlighting, the TypeScript language server, motion blur |
+| `apps/site` | The GitHub Pages site: landing page with benchmark results, a live glyphpad / CodeMirror 6 / Monaco comparison, the guide rendered from `docs/guide/*.md`, and the demo under `/demo/` |
 | `tools/lint-plugin-glyphpad-mem` | `mem/*` lint rules for the memory discipline (ESLint plugin API, run by oxlint) |
 | `spikes` | M0/M1b benchmarks and browser spikes |
 
@@ -40,6 +43,7 @@ pnpm test        # Vitest: core in dev (__DEV__ = true) and production (__DEV__ 
 pnpm build       # esbuild: dist/index.js (production) and dist/index.dev.js (dev checks), plus .d.ts
 pnpm check:prod-bundle
 pnpm size
+pnpm site:build  # the GitHub Pages site into apps/site/dist (`-- --base=/glyphpad/` for Pages, `-- --no-demo` to skip the demo)
 ```
 
 ### Spikes

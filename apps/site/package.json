@@ -1,0 +1,26 @@
+{
+  "name": "@glyphpad/site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The GitHub Pages site: landing page with benchmark results, a live glyphpad vs CodeMirror 6 vs Monaco comparison, the guide (docs/guide/*.md) and the demo.",
+  "dependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/theme-one-dark": "^6.1.3",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/html": "^1.3.13",
+    "@lezer/javascript": "^1.5.7",
+    "@lezer/json": "^1.0.3",
+    "glyphpad": "workspace:*",
+    "marked": "^18.4.0",
+    "monaco-editor": "0.58.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "serve": "node build.mjs && python3 -m http.server 5180 --bind 127.0.0.1 --directory dist"
+  }
+}

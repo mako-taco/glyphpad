@@ -1,0 +1,123 @@
+{
+  "source": "spikes/compete/RESULTS.md (pnpm spike:compete --runs=3, median of 3 runs, Dec 3, 2026)",
+  "machine": "Chrome 158 headless with a real GPU (ANGLE Metal), Apple M2 Max, macOS 26.7. 1200×900 CSS px at DPR 2.",
+  "document": "10 MB of generated JavaScript, 366,655 lines, highlighted by each editor's own JavaScript mode",
+  "editors": [
+    {
+      "id": "glyphpad",
+      "label": "glyphpad",
+      "version": "commit 9cb85f2"
+    },
+    {
+      "id": "codemirror6",
+      "label": "CodeMirror 6",
+      "version": "@codemirror/view 6.44.2"
+    },
+    {
+      "id": "monaco",
+      "label": "Monaco",
+      "version": "0.58.0, largeFileOptimizations off so it highlights"
+    },
+    {
+      "id": "ace",
+      "label": "Ace",
+      "version": "1.45.2"
+    }
+  ],
+  "charts": [
+    {
+      "id": "type-latency",
+      "title": "Keystroke to screen",
+      "subtitle": "Median latency while typing in the middle of the 10 MB file, CPU slowed 4×",
+      "unit": "ms",
+      "decimals": 1,
+      "lowerIsBetter": true,
+      "values": {
+        "glyphpad": 8.6,
+        "codemirror6": 26.1,
+        "monaco": 16.8,
+        "ace": 21.5
+      },
+      "extra": {
+        "label": "p95",
+        "values": {
+          "glyphpad": 18.8,
+          "codemirror6": 28.7,
+          "monaco": 21.8,
+          "ace": 25.0
+        }
+      }
+    },
+    {
+      "id": "jump-dropped",
+      "title": "Dropped frames when jumping",
+      "subtitle": "A new random scroll position every frame for 120 frames, CPU slowed 4×",
+      "unit": "of 120",
+      "decimals": 0,
+      "lowerIsBetter": true,
+      "values": {
+        "glyphpad": 0,
+        "codemirror6": 26,
+        "monaco": 2,
+        "ace": 0
+      }
+    },
+    {
+      "id": "scroll-main",
+      "title": "Main-thread work while scrolling",
+      "subtitle": "CPU time per frame on the page's main thread, scrolling 100 px a frame",
+      "unit": "ms/frame",
+      "decimals": 1,
+      "lowerIsBetter": true,
+      "values": {
+        "glyphpad": 1.3,
+        "codemirror6": 2.7,
+        "monaco": 2.2,
+        "ace": 2.5
+      }
+    },
+    {
+      "id": "heap",
+      "title": "Memory",
+      "subtitle": "JavaScript heap after loading the 10 MB file and a GC",
+      "unit": "MB",
+      "decimals": 0,
+      "lowerIsBetter": true,
+      "values": {
+        "glyphpad": 14,
+        "codemirror6": 22,
+        "monaco": 45,
+        "ace": 158
+      }
+    },
+    {
+      "id": "first-paint",
+      "title": "Open to first paint",
+      "subtitle": "Creating the editor with the 10 MB file until its first frame is on screen",
+      "unit": "ms",
+      "decimals": 0,
+      "lowerIsBetter": true,
+      "values": {
+        "glyphpad": 39,
+        "codemirror6": 48,
+        "monaco": 128,
+        "ace": 85
+      }
+    },
+    {
+      "id": "dom-nodes",
+      "title": "DOM nodes",
+      "subtitle": "Elements on the page with the editor showing the 10 MB file",
+      "unit": "nodes",
+      "decimals": 0,
+      "lowerIsBetter": true,
+      "values": {
+        "glyphpad": 16,
+        "codemirror6": 549,
+        "monaco": 704,
+        "ace": 568
+      }
+    }
+  ],
+  "tradeoff": "Where glyphpad pays: it does more main-thread work per frame while typing than Monaco (6.5 ms vs 4.6 ms in the 10 MB file at 4× slowdown, after the latest typing fixes). The work runs after the frame is presented, so it doesn't add latency, and parsing in a Web Worker with lezer({ worker }) cuts it to 4.1 ms."
+}

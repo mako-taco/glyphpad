@@ -24,6 +24,7 @@
     "spike:compete": "tsx spikes/compete/run.ts",
     "test:browser": "pnpm build && pnpm demo:build && tsx tests/browser/run.ts",
     "demo:build": "pnpm --filter @glyphpad/demo run build",
+    "site:build": "pnpm --filter @glyphpad/site run build",
     "metrics:summary": "tsx apps/demo/scripts/summarize-metrics.ts",
     "api": "node scripts/api-report.mjs"
   },

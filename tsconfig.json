@@ -6,6 +6,7 @@
     { "path": "packages/motion-blur" },
     { "path": "packages/lsp" },
     { "path": "apps/demo" },
+    { "path": "apps/site" },
     { "path": "spikes" }
   ]
 }
