@@ -2,6 +2,9 @@
 // same benchmark file. Editors load and run tests one at a time so they don't compete for frames.
 import type { Command, Report } from './frame.js';
 
+/** The site build's id, so the frames' pages aren't served stale from the browser cache. */
+declare const __BUILD__: string;
+
 interface Pane {
   id: string;
   frame: HTMLIFrameElement;
@@ -31,7 +34,7 @@ function createPanes(): void {
     slot.querySelector('iframe')?.remove();
     const frame = document.createElement('iframe');
     frame.title = `${el.dataset.label} editor`;
-    frame.src = new URL(`compare/${id}.html`, document.baseURI).href;
+    frame.src = new URL(`compare/${id}.html?v=${__BUILD__}`, document.baseURI).href;
     slot.appendChild(frame);
     const stats = el.querySelector('.pane-stats') as HTMLElement;
     for (const s of stats.querySelectorAll<HTMLElement>('[data-stat]')) {

@@ -24,6 +24,9 @@ const base = arg('base') ?? '/';
 const guideDir = resolve(arg('guide') ?? join(root, 'docs/guide'));
 const benchmarks = JSON.parse(readFileSync(join(dir, 'src/benchmarks.json'), 'utf8'));
 const REPO = 'https://github.com/mako-taco/glyphpad';
+// Appended to every script, stylesheet and frame URL. GitHub Pages lets browsers cache files for
+// 10 minutes, so without it a new page can run an old script after a deploy.
+const BUILD = Date.now().toString(36);
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -85,7 +88,7 @@ function layout({ title, description, current, body, scripts = [] }) {
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#338ced"/><text x="16" y="23" font-family="monospace" font-size="19" font-weight="700" text-anchor="middle" fill="#fff">g</text></svg>')}">
-<link rel="stylesheet" href="${url('site.css')}">
+<link rel="stylesheet" href="${url('site.css')}?v=${BUILD}">
 </head>
 <body>
 <header class="site-header"><div class="wrap">
@@ -97,7 +100,7 @@ ${body}
   <span>glyphpad is MIT licensed. Pre-alpha: APIs will change.</span>
   <span><a href="${url('docs/')}">Guide</a> · <a href="${url('demo/')}">Demo</a> · <a href="${REPO}">GitHub</a> · <a href="${REPO}/blob/main/spikes/compete/RESULTS.md">Benchmark data</a></span>
 </div></footer>
-${scripts.map((s) => `<script type="module" src="${url(s)}"></script>`).join('\n')}
+${scripts.map((s) => `<script type="module" src="${url(s)}?v=${BUILD}"></script>`).join('\n')}
 </body>
 </html>
 `;
@@ -386,7 +389,7 @@ await build({
   format: 'esm',
   target: 'es2022',
   minify: true,
-  define: { __DEV__: 'false', __BENCH__: 'false' },
+  define: { __DEV__: 'false', __BENCH__: 'false', __BUILD__: JSON.stringify(BUILD) },
   loader: { '.ttf': 'file' },
   assetNames: 'compare/[name]-[hash]',
   plugins: [glyphpadAlias],
@@ -402,8 +405,8 @@ await build({
   logLevel: 'warning',
 });
 for (const id of ['glyphpad', 'codemirror', 'monaco']) {
-  const css = existsSync(join(out, `compare/${id}.css`)) ? `<link rel="stylesheet" href="${id}.css">` : '';
-  writeFileSync(join(out, `compare/${id}.html`), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${id}</title>${css}</head><body><script type="module" src="${id}.js"></script></body></html>\n`);
+  const css = existsSync(join(out, `compare/${id}.css`)) ? `<link rel="stylesheet" href="${id}.css?v=${BUILD}">` : '';
+  writeFileSync(join(out, `compare/${id}.html`), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${id}</title>${css}</head><body><script type="module" src="${id}.js?v=${BUILD}"></script></body></html>\n`);
 }
 
 // --- Static files and the demo ---------------------------------------------------------------------------
