@@ -23,6 +23,7 @@ import {
   ViewCommandRegistry,
   type EditorView,
 } from '../src/index.js';
+import { windowEdgeMotion } from '../src/view/input.js';
 import { format, parse } from './fixture.js';
 
 function apply(state: EditorState, spec: Parameters<EditorState['update']>[0]): EditorState {
@@ -232,5 +233,36 @@ describe('ViewCommandRegistry', () => {
     });
     reg._check();
     expect(changes).toBe(1);
+  });
+});
+
+const keyEvent = (name: string, mods: { alt?: boolean; ctrl?: boolean; meta?: boolean; shift?: boolean } = {}) => ({
+  key: name,
+  altKey: !!mods.alt,
+  ctrlKey: !!mods.ctrl,
+  metaKey: !!mods.meta,
+  shiftKey: !!mods.shift,
+});
+
+describe('window-edge motions', () => {
+  it('maps the platform document start/end keys to the document motions', () => {
+    expect(windowEdgeMotion(keyEvent('ArrowDown', { meta: true }), true)).toBe('editor.cursorDocEnd');
+    expect(windowEdgeMotion(keyEvent('ArrowUp', { meta: true }), true)).toBe('editor.cursorDocStart');
+    expect(windowEdgeMotion(keyEvent('ArrowDown', { meta: true, shift: true }), true)).toBe('editor.selectDocEnd');
+    expect(windowEdgeMotion(keyEvent('End', { ctrl: true }), false)).toBe('editor.cursorDocEnd');
+    expect(windowEdgeMotion(keyEvent('Home', { ctrl: true, shift: true }), false)).toBe('editor.selectDocStart');
+  });
+
+  it('maps page keys to the page motions', () => {
+    expect(windowEdgeMotion(keyEvent('PageDown'), true)).toBe('editor.cursorPageDown');
+    expect(windowEdgeMotion(keyEvent('PageUp', { shift: true }), false)).toBe('editor.selectPageUp');
+  });
+
+  it('leaves other keys to the platform', () => {
+    expect(windowEdgeMotion(keyEvent('ArrowDown'), true)).toBeNull();
+    expect(windowEdgeMotion(keyEvent('ArrowDown', { meta: true }), false)).toBeNull();
+    expect(windowEdgeMotion(keyEvent('End', { ctrl: true }), true)).toBeNull();
+    expect(windowEdgeMotion(keyEvent('ArrowDown', { meta: true, alt: true }), true)).toBeNull();
+    expect(windowEdgeMotion(keyEvent('End'), false)).toBeNull();
   });
 });

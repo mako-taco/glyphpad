@@ -479,7 +479,10 @@ export class EditorView implements FrameClient, IdleTask {
 
     const dom = document.createElement('div');
     dom.className = 'glyphpad';
-    dom.style.cssText = 'position:relative;overflow:hidden;width:100%;height:100%;overscroll-behavior:contain;touch-action:none';
+    // `clip`, not just `hidden`: an overflow:hidden box can still be scrolled by the browser, and it
+    // does so to bring the hidden textarea's caret into view, which shifts the canvas and clips the
+    // text. `hidden` stays as the fallback, with the scroll listener below undoing any scroll.
+    dom.style.cssText = 'position:relative;overflow:hidden;overflow:clip;width:100%;height:100%;overscroll-behavior:contain;touch-action:none';
     const canvas = document.createElement('canvas');
     canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block';
     dom.appendChild(canvas);
@@ -507,6 +510,10 @@ export class EditorView implements FrameClient, IdleTask {
     this._input.attach((target, type, fn) => this._listen(target, type, fn));
     this._addScrollbarLayer();
     this._listen(dom, 'wheel', (e) => this._onWheel(e as WheelEvent), { passive: false });
+    this._listen(dom, 'scroll', () => {
+      if (dom.scrollTop !== 0) dom.scrollTop = 0;
+      if (dom.scrollLeft !== 0) dom.scrollLeft = 0;
+    });
     this._mouse = new MouseController(this, config.mouse);
     this._mouse.attach((target, type, fn, capture) => this._listen(target, type, fn, capture ? { capture } : undefined));
     this._ctxSlots = this._declareContext();
