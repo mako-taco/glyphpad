@@ -78,24 +78,33 @@ section.block .intro { color: var(--muted); font-size: 18px; max-width: 760px; m
 .compare-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
 .compare-bar select { font: inherit; background: var(--bg-3); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; }
 .compare-note { color: var(--muted); font-size: 14px; min-height: 1.6em; margin: 0 0 14px; }
-.panes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-@media (max-width: 980px) { .panes { grid-template-columns: 1fr; } }
-.pane { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #1e1e1e; display: flex; flex-direction: column; }
-.pane-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--bg-2); border-bottom: 1px solid var(--border); font-weight: 600; font-size: 14px; }
-.pane-head .dot { width: 10px; height: 10px; border-radius: 3px; }
-.pane-head .ver { margin-left: auto; font: 12px var(--mono); color: var(--faint); font-weight: 400; }
-.pane-editor { position: relative; height: 460px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.tab { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; background: none; color: var(--muted); font: 600 14px var(--sans); cursor: pointer; margin-bottom: -1px; }
+.tab:hover { color: var(--fg); }
+.tab.active { background: var(--bg-2); border-color: var(--border); color: var(--fg); border-bottom: 1px solid var(--bg-2); }
+.tab .ver { font: 12px var(--mono); color: var(--faint); font-weight: 400; }
+.tab .dot, .compare-table .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; flex: none; }
+.compare-table .dot { margin-right: 8px; }
+/* Every pane stays rendered (stacked, the inactive ones hidden), so all three keep their frame loop. */
+.tab-panels { position: relative; height: 560px; border: 1px solid var(--border); border-top: 0; border-radius: 0 0 12px 12px; overflow: hidden; background: #1e1e1e; }
+.pane { position: absolute; inset: 0; visibility: hidden; }
+.pane.active { visibility: visible; }
+.pane-editor { position: absolute; inset: 0; }
 .pane-editor iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .pane-editor .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font: 13px var(--mono); text-align: center; padding: 24px; }
 .pane-editor.loading::after, .pane-editor.testing::after { content: 'loading…'; position: absolute; top: 10px; right: 12px; font: 12px var(--mono); color: #fff; background: rgb(0 0 0 / 0.6); padding: 3px 8px; border-radius: 6px; }
 .pane-editor.testing::after { content: 'jump test running…'; }
-.pane-stats { display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg-2); border-top: 1px solid var(--border); font-size: 12px; }
-.pane-stats div { min-width: 0; padding: 8px 8px; border-right: 1px solid var(--border); }
-.pane-stats div:last-child { border-right: 0; }
-.pane-stats dt { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pane-stats dd { margin: 0; font: 600 13px var(--mono); color: var(--fg); white-space: nowrap; }
-.pane-stats dd.bad { color: var(--bad); }
+.compare-table { margin-top: 16px; }
+.compare-table td.bad { color: var(--bad); }
 .compare-fine { color: var(--faint); font-size: 13px; margin-top: 16px; max-width: 900px; }
+
+/* Language-features editor */
+.pane-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--bg-2); border-bottom: 1px solid var(--border); font-weight: 600; font-size: 14px; }
+.pane-head .dot { width: 10px; height: 10px; border-radius: 3px; }
+.pane-head .ver { margin-left: auto; font: 12px var(--mono); color: var(--faint); font-weight: 400; }
+.playground { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #1e1e1e; }
+.playground-editor { position: relative; height: 520px; }
+.playground-editor .placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font: 13px var(--mono); }
 
 /* Charts: horizontal bars, one measure per chart, bars carry editor identity, rows are direct-labeled. */
 .legend { display: flex; flex-wrap: wrap; gap: 18px; margin: 0 0 24px; font-size: 14px; color: var(--muted); }
