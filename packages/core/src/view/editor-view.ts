@@ -172,6 +172,18 @@ const JUMP_MS = 4000 / 60;
 const JUMP_TAIL = 0.5;
 const FRAME_MS = 1000 / 60;
 const GESTURE_MS = 150;
+/**
+ * Precise (trackpad) scrolling fills frames that got no wheel event mid-gesture with a step at the
+ * gesture's recent speed, at most this many frames in a row, and takes the step back from the
+ * events that follow. macOS skips a frame's event about one frame in ten at 120 Hz.
+ */
+const FILL_FRAMES = 2;
+/** Input frames further apart than this aren't one steady motion: no speed estimate. */
+const FILL_GAP_MS = 40;
+/** Frames in a row with input (or filled) before the gesture counts as steady and gaps are filled. */
+const FILL_RUN = 3;
+/** Frames this close count as in a row: one 60 Hz frame, or up to two at 120 Hz. */
+const RUN_GAP_MS = 25;
 /** Time constant of the FrameInfo.scrollVelocity moving average. */
 const VELOCITY_TAU_MS = 50;
 /** A gap between frames longer than this restarts the velocity estimate from 0. */
@@ -293,6 +305,19 @@ export class EditorView implements FrameClient, IdleTask {
   private _gesturePrecise = false;
   private _lastWheel = -1e9;
   private _lastSample = -1e9;
+  /** Frame time of the last frame that got precise wheel input. */
+  private _inputFrame = -1e9;
+  /** Frame time of the last frame that got precise wheel input or was filled, and how many in a row. */
+  private _motionFrame = -1e9;
+  private _motionRun = 0;
+  /** Speed of the precise input, device px per ms, measured across frames that got input. */
+  private _inputVX = 0;
+  private _inputVY = 0;
+  /** Frames filled in a row since the last input frame. */
+  private _filled = 0;
+  /** Device px the filled frames scrolled ahead of the input, taken back from later events. */
+  private _aheadX = 0;
+  private _aheadY = 0;
   private _animating = false;
   private _animStart = 0;
   /** Duration of the running animation: SMOOTH_MS for the wheel, JUMP_MS for a jump. */
@@ -796,6 +821,8 @@ export class EditorView implements FrameClient, IdleTask {
     }
     this._top = top;
     this._left = left;
+    // A programmatic scroll ends any trackpad motion: no frames are filled after it.
+    this._inputVX = this._inputVY = 0;
     this._dirty.front.flags |= DIRTY_VIEWPORT;
     this.scheduler.request(this);
   }
@@ -1130,6 +1157,7 @@ export class EditorView implements FrameClient, IdleTask {
     if (time - this._lastWheel > GESTURE_MS) {
       this._gestureAxis = 0;
       this._gesturePrecise = false;
+      this._aheadX = this._aheadY = 0;
     }
     this._lastWheel = time;
     if (!isNotchedWheel(deltaX, deltaY, mode)) this._gesturePrecise = true;
@@ -1547,6 +1575,8 @@ export class EditorView implements FrameClient, IdleTask {
   private _sample(time: number): void {
     const d = this._dirty.front;
     if ((d.flags & DIRTY_SIZE) !== 0) this._applySize();
+    if (this._wheelPending && (this._wheelX !== 0 || this._wheelY !== 0)) this._takeInput(time);
+    else if (!this._wheelPending) this._fillGap(time);
     if (this._wheelPending) {
       this._wheelPending = false;
       this._top += this._wheelY;
@@ -1626,6 +1656,66 @@ export class EditorView implements FrameClient, IdleTask {
     s.leftCol = leftCol;
     s.fracX = fracX;
     s.fracY = fracY;
+  }
+
+  /**
+   * @hot A frame with precise wheel input: measures the input's speed and takes back (from
+   * `_wheelX/Y`) up to half of each event's distance toward what filled frames scrolled ahead.
+   */
+  private _takeInput(time: number): void {
+    const span = time - this._inputFrame;
+    const steady = span > 0 && span <= FILL_GAP_MS;
+    this._inputVX = steady ? this._wheelX / span : 0;
+    this._inputVY = steady ? this._wheelY / span : 0;
+    this._wheelX = this._payBack(this._wheelX, AXIS_X);
+    this._wheelY = this._payBack(this._wheelY, AXIS_Y);
+    this._motionRun = time - this._motionFrame <= RUN_GAP_MS ? this._motionRun + 1 : 1;
+    this._motionFrame = time;
+    this._inputFrame = time;
+    this._filled = 0;
+    // Ask for the next frame now: if its event is late, that frame is filled instead of skipped.
+    if (steady && this._motionRun >= FILL_RUN) this.scheduler.request(this);
+  }
+
+  /** @hot `d` less up to half of itself toward the distance the axis is ahead; a reversal forgives it. */
+  private _payBack(d: number, axis: number): number {
+    const ahead = axis === AXIS_X ? this._aheadX : this._aheadY;
+    if (ahead === 0 || d === 0) return d;
+    let left = 0;
+    let pay = 0;
+    if (ahead > 0 === d > 0) {
+      pay = Math.abs(ahead) < Math.abs(d) * 0.5 ? ahead : d * 0.5;
+      left = ahead - pay;
+    }
+    if (axis === AXIS_X) this._aheadX = left;
+    else this._aheadY = left;
+    return d - pay;
+  }
+
+  /**
+   * @hot A frame with no wheel input: in a steady precise gesture whose event is late, scroll at the
+   * gesture's speed so the content doesn't stop for a frame and then jump twice as far.
+   */
+  private _fillGap(time: number): void {
+    if (this._filled >= FILL_FRAMES || this._animating || this._drag !== 0 || !this._gesturePrecise) return;
+    if (this._inputVX === 0 && this._inputVY === 0) return;
+    // Only straight after a run of frames that moved: a gesture's first events, or single wheel
+    // events a few frames apart, aren't a steady motion to continue.
+    if (this._motionRun < FILL_RUN || time - this._motionFrame > RUN_GAP_MS) return;
+    const dt = time - this._lastSample;
+    if (dt <= 0 || dt > FILL_GAP_MS) return;
+    const dx = this._inputVX * dt;
+    const dy = this._inputVY * dt;
+    const top = this._clampTop(this._top + dy);
+    const left = this._clampLeft(this._left + dx);
+    this._aheadY += top - this._top;
+    this._aheadX += left - this._left;
+    this._top = top;
+    this._left = left;
+    this._filled++;
+    this._motionFrame = time;
+    this._motionRun++;
+    if (this._filled < FILL_FRAMES) this.scheduler.request(this);
   }
 
   /** @hot Caret blink, driven by the frame clock (so lockstep tests see it deterministically). */

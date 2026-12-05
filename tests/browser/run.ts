@@ -724,15 +724,20 @@ const tests: Record<string, () => Promise<void>> = {
           const label = `${name}, ${coalesce ? 'coalesced' : 'raw'}, ${Math.round(1000 / frameMs)} Hz`;
           const withInput = frames.filter((f) => f[0]! > 0);
           const stalled = withInput.filter((f) => f[1] === 0).length;
-          const maxLag = Math.max(...frames.map((f) => Math.abs(f[2]!)));
-          const finalLag = Math.abs(frames[frames.length - 1]![2]!);
+          // Lag is input sent minus scrolled. These streams have an event every frame, so nothing is
+          // filled until the gesture ends; then up to FILL_FRAMES frames continue at its last speed.
+          const last = frames.findLastIndex((f) => f[0]! > 0);
+          const maxLag = Math.max(...frames.slice(0, last + 1).map((f) => Math.abs(f[2]!)));
+          const finalLag = frames[frames.length - 1]![2]!;
+          const lastStep = Math.abs(frames[last]![1]!);
+          const ahead = -finalLag;
           const uploadMean = frames.reduce((a, f) => a + f[3]!, 0) / frames.length;
           const rowsMax = Math.max(...frames.map((f) => f[4]!));
           const rowsOver = frames.filter((f) => f[4]! > Math.ceil(Math.abs(f[1]!) / linePx) + 1).length;
           console.log(`    ${label}: ${withInput.length} frames with input, ${stalled} stalled, max lag ${maxLag.toFixed(2)} CSS px, final lag ${finalLag.toFixed(2)}, uploads ${Math.round(uploadMean)} B/frame, max ${rowsMax} rows laid out`);
           soft(stalled === 0, `${label}: ${stalled} of ${withInput.length} frames with wheel input did not scroll`);
           soft(maxLag < 0.01, `${label}: scroll lagged the input by up to ${maxLag.toFixed(1)} CSS px`);
-          soft(finalLag < 0.01, `${label}: scroll ended ${finalLag.toFixed(1)} CSS px from the input`);
+          soft(ahead > -0.01 && ahead <= 2 * lastStep + 0.01, `${label}: scroll ended ${ahead.toFixed(1)} CSS px past the input (last step ${lastStep})`);
           // Only rows entering the viewport are laid out: no full re-layout or re-upload while scrolling.
           soft(rowsOver === 0, `${label}: ${rowsOver} frames laid out more rows than entered the viewport`);
           soft(uploadMean <= 4096, `${label}: ${Math.round(uploadMean)} B uploaded per frame`);
@@ -764,15 +769,59 @@ const tests: Record<string, () => Promise<void>> = {
     const rIn = rf.filter((f) => f[0]! > 0);
     // Input the editor couldn't apply (at the top edge) leaves no lag and is not a stall.
     const rStalled = rIn.filter((f) => f[1] === 0 && f[2] !== 0).length;
+    // Filled frames run ahead of the input by at most two steps; the events after them take it back,
+    // except across a reversal, which keeps the offset rather than jumping the other way.
+    const rMaxStep = Math.max(...rf.map((f) => Math.abs(f[1]!)));
     const rLag = Math.max(...rf.map((f) => Math.abs(f[2]!)));
     const rRowsOver = rf.filter((f) => f[4]! > Math.ceil(Math.abs(f[1]!) / linePx) + 1).length;
     console.log(`    recorded Chrome/macOS session, 120 Hz, 4000×2410: ${rIn.length} frames with input, ${rStalled} stalled, max lag ${rLag.toFixed(2)} CSS px, uploads ${Math.round(rf.reduce((a, f) => a + f[3]!, 0) / rf.length)} B/frame`);
     soft(rStalled === 0, `recorded session: ${rStalled} of ${rIn.length} frames with wheel input did not scroll`);
-    soft(rLag < 0.01, `recorded session: scroll lagged the input by up to ${rLag.toFixed(1)} CSS px`);
+    soft(rLag <= 2 * rMaxStep, `recorded session: scroll was ${rLag.toFixed(1)} CSS px from the input`);
     soft(rRowsOver === 0, `recorded session: ${rRowsOver} frames laid out more rows than entered the viewport`);
     check(failures.length === 0, failures.join('; '));
     check(big.errors.length === 0, big.errors.join('\n'));
     await big.context.close();
+  },
+
+  async trackpadGaps() {
+    // macOS at 120 Hz skips a frame's trackpad event about one frame in ten (the next frame gets two;
+    // recorded on an M-series MacBook: `75 0 0 217 71`). A frame with no event mid-gesture is filled
+    // at the gesture's speed and taken back from the events after it, so the content never stops for
+    // a frame and then jumps twice as far.
+    const ctx = await open(2, 1000, 700);
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, smooth: true, effects: { blur: true } });
+    const frameMs = 1000 / 120;
+    const events: [number, number, number][] = [];
+    // A flick: speeds up over 12 frames from fractional deltas (a trackpad), then a momentum tail.
+    let d = 60;
+    for (let k = 0; d >= 1; k++, d *= k < 12 ? 1 : 0.97) {
+      // Every 9th frame's event is late and arrives with the next one; every 23rd, two frames get
+      // none and the third gets three (`0 0 217` in the recording).
+      const late = k % 23 === 11 ? 2 : k % 9 === 4 || k % 23 === 12 ? 1 : 0;
+      events.push([(k + late) * frameMs + 1, 0, k < 12 ? 0.25 + (d * (k + 1)) / 12 : Math.round(d * 2) / 2]);
+    }
+    events.sort((a, b) => a[0] - b[0]);
+    const frames: number[][] = await t(ctx, 'wheelStream', v, events, { coalesce: true, frameMs });
+    const last = frames.findLastIndex((f) => f[0]! > 0);
+    const moving = frames.slice(1, last);
+    const stopped = moving.filter((f) => f[1] === 0).length;
+    // Largest step over the steps either side of it: 2 when a frame was skipped, ~1 when filled.
+    let worst = 0;
+    for (let i = 1; i < moving.length - 1; i++) {
+      const n = Math.max(Math.abs(moving[i - 1]![1]!), Math.abs(moving[i + 1]![1]!));
+      if (n > 4) worst = Math.max(worst, Math.abs(moving[i]![1]!) / n);
+    }
+    const behind = Math.max(...frames.map((f) => f[2]!));
+    const ahead = -frames[frames.length - 1]![2]!;
+    console.log(`    ${moving.length} frames mid-gesture: ${stopped} stopped, worst step ${worst.toFixed(2)}× its neighbours, ended ${ahead.toFixed(2)} CSS px ahead`);
+    check(stopped === 0, `${stopped} frames stopped mid-gesture`);
+    check(worst < 1.5, `a step was ${worst.toFixed(2)}× its neighbours`);
+    check(behind < 0.01, `scroll fell ${behind.toFixed(2)} CSS px behind the input`);
+    check(ahead >= -0.01 && ahead < 4, `scroll ended ${ahead.toFixed(2)} CSS px ahead of the input`);
+    const info = await t(ctx, 'passInfo', v);
+    check(!info.framePending, 'frames still running after the gesture');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
   },
 
   async typing() {
