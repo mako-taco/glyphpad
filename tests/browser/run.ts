@@ -526,14 +526,15 @@ const tests: Record<string, () => Promise<void>> = {
     const cc = info.cursorCoords;
     check(Math.abs(info.cursor[0] - cc.left * info.dpr) < 1 && Math.abs(info.cursor[1] - cc.top * info.dpr) < 1, `FrameInfo.mainCursor ${info.cursor} vs coordsAtPos ${JSON.stringify(cc)}`);
     console.log(`    fling: velocity ${info.velocity[1].toFixed(0)} px/s, ${info.passesRun} pass, ${(info.gpuMemory / 1e6).toFixed(2)} MB of targets`);
-    // It fades out on held frames, then the loop goes idle on the direct path.
+    // It follows the eased end of the scroll on held frames, then the loop goes idle on the direct path.
     let frames = 0;
     for (; frames < 120 && (await t(ctx, 'passInfo', fx)).framePending; frames++) await t(ctx, 'step');
     info = await t(ctx, 'passInfo', fx);
     check(!info.framePending && info.holds.length === 0, `frames still held after ${frames} frames: ${JSON.stringify(info)}`);
-    // Below the plugin's threshold (100 px/s); with no hold left, nothing runs another frame.
-    check(info.passesRun === 0 && Math.abs(info.velocity[1]) < 100, `last frame not on the direct path: ${JSON.stringify(info)}`);
-    console.log(`    blur faded out over ${frames} held frames (${((frames * 1000) / 60).toFixed(0)} ms), then idle`);
+    // The content stopped, so the blur is off at once (whatever the smoothed velocity still says);
+    // with no hold left, nothing runs another frame.
+    check(info.passesRun === 0 && info.scrollDelta[1] === 0, `last frame not on the direct path: ${JSON.stringify(info)}`);
+    console.log(`    blur ended ${frames} held frames (${((frames * 1000) / 60).toFixed(0)} ms) after the fling, then idle`);
     await t(ctx, 'scrollTo', plain, (await t(ctx, 'info', fx)).scrollTop);
     const d = await t(ctx, 'diff', await shot(ctx, plain), await shot(ctx, fx));
     check(d.meanAbs === 0, `final frame differs from an editor without the plugin: ${JSON.stringify(d)}`);

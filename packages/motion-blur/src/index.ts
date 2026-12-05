@@ -2,11 +2,13 @@ import type { EditorView, Extension, FrameHold, FrameInfo } from 'glyphpad';
 import { fullscreenPass } from 'glyphpad/gpu';
 
 // Motion blur while scrolling (plan §7.5.7): a box blur along the scroll direction over the text
-// area, as long as the content moved during the frame times `strength` (a shutter fraction). It's
-// on only while scrolling faster than a quarter of `minVelocity`, holds frames while the velocity
-// decays so the blur fades out, and then switches off, so the editor is back on the direct-to-canvas
-// path and the final frame is pixel-identical to an editor without the plugin. Allocation-free per
-// frame; off with prefers-reduced-motion. Only the public `glyphpad` API is used.
+// area, as long as the content moved during the frame (FrameInfo.scrollDelta) times `strength` (a
+// shutter fraction). The blur follows the frame's own motion, not the smoothed scrollVelocity: that
+// average lags, so it kept blurring the eased end of a smooth scroll, and the still frames after
+// it, as if the content were still moving fast. It's on only while the content moves faster than a
+// quarter of `minVelocity`, and switches off on the first frame below that, so the editor is back on
+// the direct-to-canvas path and the final frame is pixel-identical to an editor without the plugin.
+// Allocation-free per frame; off with prefers-reduced-motion. Only the public `glyphpad` API is used.
 
 export const MOTION_BLUR_ID = 'motionBlur';
 
@@ -15,7 +17,7 @@ export interface MotionBlurOptions {
   readonly strength?: number;
   /** Longest blur, CSS px. Default 16. */
   readonly maxPx?: number;
-  /** Scroll speed (CSS px/s) the effect is tuned for; it switches on above a quarter of it. Default 400. */
+  /** Scroll speed (CSS px/s) the effect is tuned for; it's on while the content moves faster than a quarter of it. Default 400. */
   readonly minVelocity?: number;
 }
 
@@ -32,7 +34,7 @@ out vec4 outColor;
 const int MAX_TAPS = ${MAX_TAPS};
 void main() {
   // Device px the content moved this frame, times the shutter fraction.
-  vec2 blur = frame.scrollVelocity * frame.deltaTime * frame.dpr * uParams.x;
+  vec2 blur = frame.scrollDelta * frame.dpr * uParams.x;
   float len = length(blur);
   if (len > uParams.y) blur *= uParams.y / len;
   len = min(len, uParams.y);
@@ -51,7 +53,7 @@ void main() {
 }
 `;
 
-/** The speed above which the pass is on, CSS px/s. */
+/** The speed above which the pass is on, CSS px/s (this frame's scroll distance over its duration). */
 export function motionBlurThreshold(options: MotionBlurOptions = {}): number {
   return (options.minVelocity ?? 400) * 0.25;
 }
@@ -74,9 +76,11 @@ export function motionBlur(options: MotionBlurOptions = {}): Extension {
     // The gate also owns the hold: once it returns false, `update` no longer runs, so a hold
     // released there would never be released.
     enabled(f: FrameInfo, view: EditorView): boolean {
-      const vx = f.scrollVelocity[0]!;
-      const vy = f.scrollVelocity[1]!;
-      const on = strength > 0 && !f.reducedMotion && vx * vx + vy * vy > threshold * threshold;
+      // Compared as distances, so no division: |delta| > threshold * deltaTime.
+      const dx = f.scrollDelta[0]!;
+      const dy = f.scrollDelta[1]!;
+      const min = threshold * f.deltaTime;
+      const on = strength > 0 && !f.reducedMotion && dx * dx + dy * dy > min * min;
       const hold = holds.get(view);
       if (on && hold === undefined) holds.set(view, view.holdFrames(MOTION_BLUR_ID));
       else if (!on && hold !== undefined) {

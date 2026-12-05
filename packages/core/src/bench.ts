@@ -23,7 +23,7 @@ export interface BenchHooks {
   setMarks(on: boolean): void;
   /** Turns the stage-timing clock on or off (off for allocation runs: each read boxes 16 B). */
   setClock(on: boolean): void;
-  /** Pins FrameInfo.scrollVelocity (CSS px/s) for golden tests of GPU passes; null unpins it. */
+  /** Pins FrameInfo.scrollVelocity (CSS px/s), and scrollDelta to match, for golden tests of GPU passes; null unpins it. */
   pinScrollVelocity(view: EditorView, velocity: { x: number; y: number } | null): void;
   TestClock: typeof TestClock;
 }
