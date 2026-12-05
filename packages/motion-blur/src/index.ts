@@ -14,8 +14,8 @@ export const MOTION_BLUR_ID = 'motionBlur';
 
 export interface MotionBlurOptions {
   /**
-   * Fraction of the frame's scroll distance the blur spans, 0–1. Default 1: each frame's blur
-   * reaches the previous frame's position, so a fast scroll reads as motion, not as separate copies.
+   * Fraction of the frame's scroll distance the blur spans, 0–1. Default 0.6: most of the way to
+   * the previous frame's position, so a fast scroll reads as motion, with line shapes still visible.
    */
   readonly strength?: number;
   /** Longest blur, CSS px. Default 64: a fast trackpad flick moves 100+ px a frame at 120 Hz. */
@@ -66,7 +66,7 @@ export function motionBlurThreshold(options: MotionBlurOptions = {}): number {
 
 /** @cold */
 export function motionBlur(options: MotionBlurOptions = {}): Extension {
-  const strength = Math.min(1, Math.max(0, options.strength ?? 1));
+  const strength = Math.min(1, Math.max(0, options.strength ?? 0.6));
   const maxPx = options.maxPx ?? 64;
   const threshold = motionBlurThreshold(options);
   const params = new Float32Array(2);

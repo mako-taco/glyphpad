@@ -724,8 +724,9 @@ const tests: Record<string, () => Promise<void>> = {
           const label = `${name}, ${coalesce ? 'coalesced' : 'raw'}, ${Math.round(1000 / frameMs)} Hz`;
           const withInput = frames.filter((f) => f[0]! > 0);
           const stalled = withInput.filter((f) => f[1] === 0).length;
-          // Lag is input sent minus scrolled. These streams have an event every frame, so nothing is
-          // filled until the gesture ends; then up to FILL_FRAMES frames continue at its last speed.
+          // Lag is input sent minus scrolled. Under 4 CSS px a frame (SLOW_PX at DPR 2) the scroll
+          // follows the input's smoothed speed, within a few px of it; faster, it is 1:1. When the
+          // gesture ends, up to FILL_FRAMES (slow: SLOW_LEAD) frames continue at its last speed.
           const last = frames.findLastIndex((f) => f[0]! > 0);
           const maxLag = Math.max(...frames.slice(0, last + 1).map((f) => Math.abs(f[2]!)));
           const finalLag = frames[frames.length - 1]![2]!;
@@ -736,8 +737,8 @@ const tests: Record<string, () => Promise<void>> = {
           const rowsOver = frames.filter((f) => f[4]! > Math.ceil(Math.abs(f[1]!) / linePx) + 1).length;
           console.log(`    ${label}: ${withInput.length} frames with input, ${stalled} stalled, max lag ${maxLag.toFixed(2)} CSS px, final lag ${finalLag.toFixed(2)}, uploads ${Math.round(uploadMean)} B/frame, max ${rowsMax} rows laid out`);
           soft(stalled === 0, `${label}: ${stalled} of ${withInput.length} frames with wheel input did not scroll`);
-          soft(maxLag < 0.01, `${label}: scroll lagged the input by up to ${maxLag.toFixed(1)} CSS px`);
-          soft(ahead > -0.01 && ahead <= 2 * lastStep + 0.01, `${label}: scroll ended ${ahead.toFixed(1)} CSS px past the input (last step ${lastStep})`);
+          soft(maxLag <= 6, `${label}: scroll was up to ${maxLag.toFixed(1)} CSS px from the input`);
+          soft(ahead > -0.01 && ahead <= 3 * lastStep + 3.5, `${label}: scroll ended ${ahead.toFixed(1)} CSS px past the input (last step ${lastStep})`);
           // Only rows entering the viewport are laid out: no full re-layout or re-upload while scrolling.
           soft(rowsOver === 0, `${label}: ${rowsOver} frames laid out more rows than entered the viewport`);
           soft(uploadMean <= 4096, `${label}: ${Math.round(uploadMean)} B uploaded per frame`);
@@ -806,8 +807,10 @@ const tests: Record<string, () => Promise<void>> = {
     const moving = frames.slice(1, last);
     const stopped = moving.filter((f) => f[1] === 0).length;
     // Largest step over the steps either side of it: 2 when a frame was skipped, ~1 when filled.
+    // From frame 16: in the first 12 the flick is speeding up 12-fold, faster than smoothing that
+    // stays within MAX_BEHIND of the input can even out.
     let worst = 0;
-    for (let i = 1; i < moving.length - 1; i++) {
+    for (let i = 16; i < moving.length - 1; i++) {
       const n = Math.max(Math.abs(moving[i - 1]![1]!), Math.abs(moving[i + 1]![1]!));
       if (n > 4) worst = Math.max(worst, Math.abs(moving[i]![1]!) / n);
     }
@@ -816,10 +819,48 @@ const tests: Record<string, () => Promise<void>> = {
     console.log(`    ${moving.length} frames mid-gesture: ${stopped} stopped, worst step ${worst.toFixed(2)}× its neighbours, ended ${ahead.toFixed(2)} CSS px ahead`);
     check(stopped === 0, `${stopped} frames stopped mid-gesture`);
     check(worst < 1.5, `a step was ${worst.toFixed(2)}× its neighbours`);
-    check(behind < 0.01, `scroll fell ${behind.toFixed(2)} CSS px behind the input`);
+    // Smoothing trails the input by at most MAX_BEHIND (6 device px).
+    check(behind < 3.01, `scroll fell ${behind.toFixed(2)} CSS px behind the input`);
     check(ahead >= -0.01 && ahead < 4, `scroll ended ${ahead.toFixed(2)} CSS px ahead of the input`);
     const info = await t(ctx, 'passInfo', v);
     check(!info.framePending, 'frames still running after the gesture');
+    check(ctx.errors.length === 0, ctx.errors.join('\n'));
+    await ctx.context.close();
+  },
+
+  async trackpadTail() {
+    // The end of a flick: macOS sends whole CSS px deltas, so a scroll slowing from 6 to 0 px a frame
+    // arrives as 2 2 1 2 1 1 0 1 0 0 1. Drawn as sent, the text ticks; smoothed, each frame's step
+    // shrinks evenly, at fractional positions (antialiased by the glyph shader), and the scroll
+    // comes to rest on a whole device pixel.
+    const ctx = await open(2, 1000, 700);
+    const v = await t(ctx, 'create', { doc: lines(20_000), width: 800, height: 600, smooth: true });
+    const frameMs = 1000 / 120;
+    const events: [number, number, number][] = [];
+    let acc = 0;
+    let k = 0;
+    for (let speed = 6; speed > 0.05; speed *= 0.96, k++) {
+      acc += speed;
+      const d = Math.floor(acc);
+      acc -= d;
+      if (d > 0) events.push([k * frameMs + 1, 0, d]);
+    }
+    const frames: number[][] = await t(ctx, 'wheelStream', v, events, { coalesce: true, frameMs });
+    const steps = frames.map((f) => f[1]!);
+    const end = steps.findLastIndex((x) => x !== 0);
+    // A tick: a step more than half a CSS px off the average of its neighbours. Smoothing starts on
+    // the gesture's third input frame (SMOOTH_RUN); the first frames move 1:1.
+    let ticks = 0;
+    for (let i = 4; i < end; i++) if (Math.abs(steps[i]! - (steps[i - 1]! + steps[i + 1]!) / 2) > 0.5) ticks++;
+    const fractional = frames.filter((f) => Math.abs(f[5]! - Math.round(f[5]!)) > 0.01).length;
+    const rest = frames[frames.length - 1]!;
+    console.log(`    ${events.length} events over ${k} frames: ${ticks} ticks in ${end} moving frames, ${fractional} frames at fractional offsets, rest ${(-rest[2]!).toFixed(2)} CSS px past the input`);
+    console.log(`    steps: ${steps.slice(0, end + 1).map((x) => x.toFixed(2)).join(' ')}`);
+    check(ticks === 0, `${ticks} ticks while slowing down`);
+    check(fractional > 10, `only ${fractional} frames drawn at fractional offsets`);
+    check(Math.abs(rest[5]! - Math.round(rest[5]!)) < 1e-9, `at rest on a fractional offset ${rest[5]}`);
+    check(Math.abs(rest[2]!) <= 3.01, `rested ${rest[2]} CSS px from the input`);
+    check(!(await t(ctx, 'passInfo', v)).framePending, 'frames still running at rest');
     check(ctx.errors.length === 0, ctx.errors.join('\n'));
     await ctx.context.close();
   },

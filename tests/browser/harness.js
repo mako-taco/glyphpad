@@ -660,7 +660,7 @@ const api = {
       const c = v.stats.counters;
       let up = 0;
       if (ran) for (let k = 0; k < 7; k++) up += c[k];
-      out.push([n, v.scrollTop - before, sent - v.scrollTop, up, ran ? c[11] : 0]);
+      out.push([n, v.scrollTop - before, sent - v.scrollTop, up, ran ? c[11] : 0, v.surface.fracY]);
     }
     return out;
   },
