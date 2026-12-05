@@ -192,6 +192,18 @@ const FEATURES = [
 ];
 
 const lines10 = '366,655';
+/** The live comparison's editors: frame id, label, version note, editor color/benchmark id. */
+const COMPARE_EDITORS = [
+      ['glyphpad', 'glyphpad', 'WebGL2 · motion blur', 'glyphpad'],
+      ['codemirror', 'CodeMirror 6', '6.44', 'codemirror6'],
+      ['monaco', 'Monaco', '0.58', 'monaco'],
+    ];
+/**
+ * Heap right after loading, per file size in MB (spikes/compete/RESULTS.md: each editor on its own
+ * page, after a GC; Monaco is the highlighted `monaco-tuned` configuration the comparison runs).
+ * The live page can't measure this itself: its three frames share one JS heap.
+ */
+const HEAP = { 1: { glyphpad: 5, codemirror6: 5, monaco: 17 }, 10: { glyphpad: 14, codemirror6: 22, monaco: 45 } };
 const home = layout({
   title: 'glyphpad: a GPU-rendered code editor for the web',
   description: `glyphpad is a TypeScript code editor drawn on a WebGL2 canvas. Open, scroll and type in a ${lines10}-line file without dropping frames. Compare it live against Monaco and CodeMirror 6.`,
@@ -218,34 +230,26 @@ const home = layout({
 <section class="block" id="compare"><div class="wrap">
   <p class="eyebrow">Try it yourself</p>
   <h2>Head-to-head comparison on a 367k line JS file</h2>
-  <p class="intro">This is the file from our benchmarks: 10&nbsp;MB of JavaScript, highlighted by each editor's own JavaScript mode. Load it, then drag the scrollbars, scroll and type. Each editor runs in its own frame and loads one after another, so the numbers below each pane are measured on your machine.</p>
+  <p class="intro">This is the file from our benchmarks: 10&nbsp;MB of JavaScript, highlighted by each editor's own JavaScript mode. Load it, then drag the scrollbars, scroll and type. Each editor runs in its own tab and loads one after another. Load time, DOM nodes, dropped frames and the jump test in the table are measured on your machine.</p>
   <div class="compare-bar">
     <select data-size aria-label="File size"><option value="10" selected>10 MB · ${lines10} lines</option><option value="1">1 MB · 36,923 lines</option></select>
     <button class="btn primary" data-load>Start</button>
     <button class="btn" data-jump disabled>Run the jump test</button>
   </div>
   <p class="compare-note" data-note>Loading downloads Monaco and CodeMirror (about 4 MB) and builds three 10 MB documents, so it takes a few seconds.</p>
-  <div class="panes">
-    ${[
-      ['glyphpad', 'glyphpad', 'WebGL2 · motion blur'],
-      ['codemirror', 'CodeMirror 6', '6.44'],
-      ['monaco', 'Monaco', '0.58'],
-    ]
-      .map(
-        ([id, label, ver]) => `<div class="pane" data-pane="${id}" data-label="${label}">
-      <div class="pane-head"><span class="dot" style="background:var(--ed-${id === 'codemirror' ? 'codemirror6' : id})"></span>${label}<span class="ver">${ver}</span></div>
-      <div class="pane-editor"><div class="placeholder">Press Start to load the file</div></div>
-      <dl class="pane-stats">
-        <div><dt>Load</dt><dd data-stat="load">–</dd></div>
-        <div><dt>DOM nodes</dt><dd data-stat="nodes">–</dd></div>
-        <div><dt title="Frames over 1.5× your display's interval in the last 5 s, counted while you scroll or type in this editor">Drops (5 s)</dt><dd data-stat="live">–</dd></div>
-        <div><dt title="Dropped frames over 120 random jumps">Jump test</dt><dd data-stat="jump">–</dd></div>
-      </dl>
-    </div>`,
-      )
-      .join('\n    ')}
+  <div class="tabs" role="tablist" aria-label="Editor">
+    ${COMPARE_EDITORS.map(([id, label, ver, color], i) => `<button class="tab${i === 0 ? ' active' : ''}" role="tab" id="tab-${id}" aria-controls="pane-${id}" aria-selected="${i === 0}" data-tab="${id}"><span class="dot" style="background:var(--ed-${color})"></span>${label}<span class="ver">${ver}</span></button>`).join('')}
   </div>
-  <p class="compare-fine">glyphpad has motion blur on (<code>@glyphpad/motion-blur</code>); the benchmark numbers below were measured without it. Monaco runs with <code>largeFileOptimizations: false</code>. By default it turns highlighting off above 300k lines, so on the 10&nbsp;MB file it would show plain text. Its minimap is off to give it more room. There's no per-editor memory figure here: the three panes share one JavaScript heap, so the browser can't say which editor owns what. See the memory chart below, measured with each editor on its own page. CodeMirror 6 shows a far-away part of a large file as plain text until its background parse catches up; that's expected, not a bug in this page.</p>
+  <div class="tab-panels">
+    ${COMPARE_EDITORS.map(([id, label], i) => `<div class="pane${i === 0 ? ' active' : ''}" role="tabpanel" id="pane-${id}" aria-labelledby="tab-${id}" data-pane="${id}" data-label="${label}"><div class="pane-editor"><div class="placeholder">Press Start to load the file</div></div></div>`).join('\n    ')}
+  </div>
+  <table class="compare-table">
+    <thead><tr><th>Editor</th><th class="n">Load</th><th class="n" title="JavaScript heap right after loading, measured with each editor on its own page after a garbage collection (the benchmark's figure)">Heap after load*</th><th class="n">DOM nodes</th><th class="n" title="Frames over 1.5× your display's interval in the last 5 s, counted while you scroll or type in that editor">Dropped frames (last 5 s)</th><th class="n" title="Dropped frames over 120 random jumps">Jump test</th></tr></thead>
+    <tbody>
+    ${COMPARE_EDITORS.map(([id, label, , color]) => `<tr data-row="${id}" data-heap-1="${HEAP[1][color]}" data-heap-10="${HEAP[10][color]}"><td><span class="dot" style="background:var(--ed-${color})"></span>${label}</td><td class="n" data-stat="load">–</td><td class="n" data-stat="heap">–</td><td class="n" data-stat="nodes">–</td><td class="n" data-stat="live">–</td><td class="n" data-stat="jump">–</td></tr>`).join('\n    ')}
+    </tbody>
+  </table>
+  <p class="compare-fine">glyphpad has motion blur on (<code>@glyphpad/motion-blur</code>); the benchmark numbers below were measured without it. Monaco runs with <code>largeFileOptimizations: false</code>. By default it turns highlighting off above 300k lines, so on the 10&nbsp;MB file it would show plain text. Its minimap is off to give it more room. *Heap after load comes from our benchmark, which measures each editor on its own page after a garbage collection. This page can't measure it live: the three editors share one JavaScript heap. CodeMirror 6 shows a far-away part of a large file as plain text until its background parse catches up; that's expected, not a bug in this page.</p>
 </div></section>
 
 <section class="block" id="language-features"><div class="wrap">
