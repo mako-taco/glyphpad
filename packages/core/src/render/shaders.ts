@@ -18,6 +18,7 @@ uniform vec2 uCell;                   // cell width, line height in device px
 uniform float uPad;                   // atlas slot padding on each side
 uniform int uGutter;                  // 1 draws gutter instances (fixed columns, no horizontal scroll)
 out vec2 vUv;
+flat out vec4 vSlot;                  // the glyph's atlas slot: x0, y0, x1, y1 (exclusive)
 flat out uint vFlags;
 flat out int vLayer;
 flat out vec4 vFg;
@@ -36,6 +37,7 @@ void main() {
   float line = float(row.x - uTop.x);
   vec2 p = uOrigin + vec2(col * uCell.x - (gutter ? 0.0 : uFrac.x) - uPad, line * uCell.y - uFrac.y) + corner * size;
   vUv = vec2(g.xy) + corner * size;
+  vSlot = vec4(vec2(g.xy), vec2(g.xy) + size);
   vLayer = int(g.z);
   vFlags = g.w >> 8u;
   vFg = vec4(float(aFg >> 24u), float((aFg >> 16u) & 255u), float((aFg >> 8u) & 255u), float(aFg & 255u)) / 255.0;
@@ -49,17 +51,34 @@ uniform highp sampler2DArray uMono;   // R8 coverage pages
 uniform highp sampler2DArray uColor;  // RGBA8 premultiplied pages (color emoji)
 uniform float uGamma;                 // coverage exponent: contrast for light-on-dark vs dark-on-light
 in vec2 vUv;
+flat in vec4 vSlot;
 flat in uint vFlags;
 flat in int vLayer;
 flat in vec4 vFg;
 out vec4 color;
+// A texel of the glyph's own slot; outside it (another glyph's slot) is empty.
+vec4 texel(ivec2 p, bool emoji) {
+  if (float(p.x) < vSlot.x || float(p.y) < vSlot.y || float(p.x) >= vSlot.z || float(p.y) >= vSlot.w) return vec4(0.0);
+  ivec3 t = ivec3(p, vLayer);
+  return emoji ? texelFetch(uColor, t, 0) : texelFetch(uMono, t, 0);
+}
 void main() {
-  ivec3 t = ivec3(ivec2(vUv), vLayer);
-  if ((vFlags & 1u) != 0u) {
-    color = texelFetch(uColor, t, 0) * vFg.a;
+  bool emoji = (vFlags & 1u) != 0u;
+  // At a whole-pixel scroll offset each pixel centre is a texel centre: one fetch, as crisp as the
+  // atlas. While scrolling smoothly the offset has a fraction: blend the four nearest texels
+  // (bilinear), so text moves by fractions of a pixel instead of whole-pixel ticks.
+  vec2 st = vUv - 0.5 + 1.0 / 4096.0;
+  vec2 i = floor(st);
+  vec2 f = st - i;
+  ivec2 p = ivec2(i);
+  vec4 c;
+  if (f.x < 1.0 / 256.0 && f.y < 1.0 / 256.0) c = texel(p, emoji);
+  else c = mix(mix(texel(p, emoji), texel(p + ivec2(1, 0), emoji), f.x), mix(texel(p + ivec2(0, 1), emoji), texel(p + ivec2(1, 1), emoji), f.x), f.y);
+  if (emoji) {
+    color = c * vFg.a;
     return;
   }
-  float a = pow(texelFetch(uMono, t, 0).r, uGamma) * vFg.a;
+  float a = pow(c.r, uGamma) * vFg.a;
   color = vec4(vFg.rgb * a, a);
 }`;
 

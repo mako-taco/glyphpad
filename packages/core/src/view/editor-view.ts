@@ -173,17 +173,38 @@ const JUMP_TAIL = 0.5;
 const FRAME_MS = 1000 / 60;
 const GESTURE_MS = 150;
 /**
- * Precise (trackpad) scrolling fills frames that got no wheel event mid-gesture with a step at the
- * gesture's recent speed, at most this many frames in a row, and takes the step back from the
- * events that follow. macOS skips a frame's event about one frame in ten at 120 Hz.
+ * Precise (trackpad) scrolling, once steady (SMOOTH_RUN input frames in a row), moves each frame by
+ * the input's smoothed speed plus CATCH_UP of what it still owes the input, never more than
+ * MAX_BEHIND device px behind it, instead of by each frame's raw delta. macOS sends whole CSS px
+ * deltas, so a slowing flick arrives as 2 2 1 2 1 1 0 1 0 0 1 px a frame; smoothed, it decelerates
+ * evenly at fractional positions, which the glyph shader antialiases. A frame whose event is late
+ * (about one in ten at 120 Hz) moves at the smoothed speed, at most FILL_FRAMES in a row, and the
+ * events after it are owed that much less.
+ */
+const SMOOTH_RUN = 3;
+/** Input frames this close count as in a row: one 60 Hz frame, or up to two at 120 Hz. */
+const RUN_GAP_MS = 25;
+/** Input older than this has stopped: no more predicted steps, the rest is caught up. */
+const INPUT_GAP_MS = 70;
+/** Weight of each input frame in the smoothed speed, for the smallest deltas; 1 at VEL_FAST_PX. */
+const VEL_ALPHA = 0.2;
+const VEL_FAST_PX = 40;
+/** Fraction of the distance still owed to the input that each frame makes up. */
+const CATCH_UP = 0.15;
+/** Most device px an input frame leaves the scroll behind the input. */
+const MAX_BEHIND = 6;
+/**
+ * Frames with no event keep moving at the smoothed speed while the scroll is less than this many
+ * frames of motion (or MAX_BEHIND device px, if more) ahead of the input: two late frames at speed,
+ * or the sparse events at the very end of a flick.
  */
 const FILL_FRAMES = 2;
-/** Input frames further apart than this aren't one steady motion: no speed estimate. */
-const FILL_GAP_MS = 40;
-/** Frames in a row with input (or filled) before the gesture counts as steady and gaps are filled. */
-const FILL_RUN = 3;
-/** Frames this close count as in a row: one 60 Hz frame, or up to two at 120 Hz. */
-const RUN_GAP_MS = 25;
+/** Frames of motion slow scrolling may run ahead of the input. */
+const SLOW_LEAD = 3;
+/** Device px a frame below which motion is smoothed; faster motion is 1:1 (whole-pixel noise is small). */
+const SLOW_PX = 8;
+/** Device px left to catch up below which a settling scroll finishes. */
+const SETTLE_PX = 0.05;
 /** Time constant of the FrameInfo.scrollVelocity moving average. */
 const VELOCITY_TAU_MS = 50;
 /** A gap between frames longer than this restarts the velocity estimate from 0. */
@@ -305,19 +326,22 @@ export class EditorView implements FrameClient, IdleTask {
   private _gesturePrecise = false;
   private _lastWheel = -1e9;
   private _lastSample = -1e9;
-  /** Frame time of the last frame that got precise wheel input. */
+  /** Frame time of the last frame with precise wheel input, and how many such frames in a row. */
   private _inputFrame = -1e9;
-  /** Frame time of the last frame that got precise wheel input or was filled, and how many in a row. */
-  private _motionFrame = -1e9;
-  private _motionRun = 0;
-  /** Speed of the precise input, device px per ms, measured across frames that got input. */
-  private _inputVX = 0;
-  private _inputVY = 0;
-  /** Frames filled in a row since the last input frame. */
-  private _filled = 0;
-  /** Device px the filled frames scrolled ahead of the input, taken back from later events. */
-  private _aheadX = 0;
-  private _aheadY = 0;
+  private _inputRun = 0;
+  /** Smoothed speed of the precise input, device px per ms. */
+  private _velX = 0;
+  private _velY = 0;
+  /** Device px the precise input has sent that the scroll hasn't moved yet (< 0: ahead of it). */
+  private _owedX = 0;
+  private _owedY = 0;
+  /** Direction of the last smoothed step per axis, so a settling scroll never steps back. */
+  private _dirX = 0;
+  private _dirY = 0;
+  /** This frame draws at the exact (fractional) scroll position: smoothed or animated motion. */
+  private _exact = false;
+  /** Smoothed motion hasn't come to rest on a whole device pixel yet. */
+  private _unsnapped = false;
   private _animating = false;
   private _animStart = 0;
   /** Duration of the running animation: SMOOTH_MS for the wheel, JUMP_MS for a jump. */
@@ -821,8 +845,10 @@ export class EditorView implements FrameClient, IdleTask {
     }
     this._top = top;
     this._left = left;
-    // A programmatic scroll ends any trackpad motion: no frames are filled after it.
-    this._inputVX = this._inputVY = 0;
+    // A programmatic scroll ends any trackpad motion: nothing is caught up after it.
+    this._owedX = this._owedY = 0;
+    this._inputRun = 0;
+    this._unsnapped = false;
     this._dirty.front.flags |= DIRTY_VIEWPORT;
     this.scheduler.request(this);
   }
@@ -1157,7 +1183,6 @@ export class EditorView implements FrameClient, IdleTask {
     if (time - this._lastWheel > GESTURE_MS) {
       this._gestureAxis = 0;
       this._gesturePrecise = false;
-      this._aheadX = this._aheadY = 0;
     }
     this._lastWheel = time;
     if (!isNotchedWheel(deltaX, deltaY, mode)) this._gesturePrecise = true;
@@ -1575,8 +1600,7 @@ export class EditorView implements FrameClient, IdleTask {
   private _sample(time: number): void {
     const d = this._dirty.front;
     if ((d.flags & DIRTY_SIZE) !== 0) this._applySize();
-    if (this._wheelPending && (this._wheelX !== 0 || this._wheelY !== 0)) this._takeInput(time);
-    else if (!this._wheelPending) this._fillGap(time);
+    this._samplePrecise(time);
     if (this._wheelPending) {
       this._wheelPending = false;
       this._top += this._wheelY;
@@ -1631,14 +1655,17 @@ export class EditorView implements FrameClient, IdleTask {
     this._sampleBlink(time);
     const m = this.metrics;
     // `| 0` keeps these int32 in optimized code: a double passed to a call that isn't inlined is boxed.
+    // At rest the offset is a whole device px; smoothed or animated motion draws at the exact
+    // position, and the glyph shader antialiases the fraction.
+    const exact = this._exact || this._animating;
     let topLine = Math.floor(this._top / m.lineH) | 0;
-    let fracY = Math.round(this._top - topLine * m.lineH) | 0;
+    let fracY = exact ? this._top - topLine * m.lineH : Math.round(this._top - topLine * m.lineH) | 0;
     if (fracY >= m.lineH) {
       topLine++;
       fracY -= m.lineH;
     }
     let leftCol = Math.floor(this._left / m.cellW) | 0;
-    let fracX = Math.round(this._left - leftCol * m.cellW) | 0;
+    let fracX = exact ? this._left - leftCol * m.cellW : Math.round(this._left - leftCol * m.cellW) | 0;
     if (fracX >= m.cellW) {
       leftCol++;
       fracX -= m.cellW;
@@ -1659,63 +1686,115 @@ export class EditorView implements FrameClient, IdleTask {
   }
 
   /**
-   * @hot A frame with precise wheel input: measures the input's speed and takes back (from
-   * `_wheelX/Y`) up to half of each event's distance toward what filled frames scrolled ahead.
+   * @hot Precise (trackpad) wheel input, smoothed once the gesture is steady (see SMOOTH_RUN). Takes
+   * `_wheelX/Y` and moves the scroll position itself; a gesture's first frames, single events,
+   * thumb drags and running animations keep the 1:1 path in `_sample`.
    */
-  private _takeInput(time: number): void {
-    const span = time - this._inputFrame;
-    const steady = span > 0 && span <= FILL_GAP_MS;
-    this._inputVX = steady ? this._wheelX / span : 0;
-    this._inputVY = steady ? this._wheelY / span : 0;
-    this._wheelX = this._payBack(this._wheelX, AXIS_X);
-    this._wheelY = this._payBack(this._wheelY, AXIS_Y);
-    this._motionRun = time - this._motionFrame <= RUN_GAP_MS ? this._motionRun + 1 : 1;
-    this._motionFrame = time;
-    this._inputFrame = time;
-    this._filled = 0;
-    // Ask for the next frame now: if its event is late, that frame is filled instead of skipped.
-    if (steady && this._motionRun >= FILL_RUN) this.scheduler.request(this);
-  }
-
-  /** @hot `d` less up to half of itself toward the distance the axis is ahead; a reversal forgives it. */
-  private _payBack(d: number, axis: number): number {
-    const ahead = axis === AXIS_X ? this._aheadX : this._aheadY;
-    if (ahead === 0 || d === 0) return d;
-    let left = 0;
-    let pay = 0;
-    if (ahead > 0 === d > 0) {
-      pay = Math.abs(ahead) < Math.abs(d) * 0.5 ? ahead : d * 0.5;
-      left = ahead - pay;
+  private _samplePrecise(time: number): void {
+    this._exact = false;
+    const input = this._wheelPending && (this._wheelX !== 0 || this._wheelY !== 0);
+    if (this._animating || this._drag !== 0) {
+      this._owedX = this._owedY = 0;
+      this._inputRun = 0;
+      this._unsnapped = false;
+      return;
     }
-    if (axis === AXIS_X) this._aheadX = left;
-    else this._aheadY = left;
-    return d - pay;
+    const sinceInput = time - this._inputFrame;
+    if (!input && this._owedX === 0 && this._owedY === 0 && !this._unsnapped) return;
+    const dt = time - this._lastSample;
+    const gotX = this._wheelX;
+    const gotY = this._wheelY;
+    if (input) {
+      // A reversal starts over: the old speed points the wrong way.
+      const reversed = this._wheelX * this._velX < 0 || this._wheelY * this._velY < 0;
+      if (reversed) this._inputRun = 0;
+      const steadyInput = !reversed && sinceInput > 0 && sinceInput <= GESTURE_MS;
+      const span = steadyInput ? sinceInput : FRAME_MS;
+      // Whole-pixel rounding is most of a small delta and little of a large one: average slow input
+      // over more frames, so the tail of a flick slows evenly and a fast one keeps up.
+      const size = Math.abs(this._wheelX) + Math.abs(this._wheelY);
+      const alpha = VEL_ALPHA + (1 - VEL_ALPHA) * Math.min(1, size / VEL_FAST_PX);
+      this._velX = steadyInput ? this._velX + (this._wheelX / span - this._velX) * alpha : this._wheelX / span;
+      this._velY = steadyInput ? this._velY + (this._wheelY / span - this._velY) * alpha : this._wheelY / span;
+      this._owedX += this._wheelX;
+      this._owedY += this._wheelY;
+      this._wheelX = this._wheelY = 0;
+      this._inputRun = !reversed && (sinceInput <= RUN_GAP_MS || (this._inputRun >= SMOOTH_RUN && sinceInput <= GESTURE_MS)) ? this._inputRun + 1 : 1;
+      this._inputFrame = time;
+    }
+    const recent = time - this._inputFrame <= INPUT_GAP_MS;
+    const smooth = this._inputRun >= SMOOTH_RUN && dt > 0 && dt <= INPUT_GAP_MS;
+    let sx = this._owedX;
+    let sy = this._owedY;
+    if (smooth) {
+      // 0: moving (an event this frame, or one late); 2: the input stopped, settle.
+      const mode = input || recent ? 0 : 2;
+      sx = this._step(this._owedX, gotX, this._velX * dt, mode, this._dirX);
+      sy = this._step(this._owedY, gotY, this._velY * dt, mode, this._dirY);
+    }
+    const wantTop = this._top + sy;
+    const wantLeft = this._left + sx;
+    const top = this._clampTop(wantTop);
+    const left = this._clampLeft(wantLeft);
+    // Past an edge, or once the input has stopped with the scroll ahead of it, nothing more is owed.
+    const settled = smooth && !input && !recent;
+    const over = time - this._inputFrame > GESTURE_MS;
+    this._owedY = top !== wantTop || (settled && sy === 0) ? 0 : this._owedY - sy;
+    this._owedX = left !== wantLeft || (settled && sx === 0) ? 0 : this._owedX - sx;
+    if (sy !== 0) this._dirY = sy > 0 ? 1 : -1;
+    if (sx !== 0) this._dirX = sx > 0 ? 1 : -1;
+    this._top = top;
+    this._left = left;
+    if (!smooth) return;
+    if (!over || this._owedX !== 0 || this._owedY !== 0) {
+      this._exact = true;
+      this._unsnapped = true;
+      this.scheduler.request(this);
+    } else {
+      // Settled: ease onward (never back) to a whole device pixel, so the text at rest is crisp.
+      const ty = this._clampTop(this._dirY < 0 ? Math.floor(this._top) : Math.ceil(this._top));
+      const tx = this._clampLeft(this._dirX < 0 ? Math.floor(this._left) : Math.ceil(this._left));
+      if (ty !== this._top || tx !== this._left) {
+        this._owedY = ty - this._top;
+        this._owedX = tx - this._left;
+        this._exact = true;
+        this.scheduler.request(this);
+      } else this._unsnapped = false;
+    }
   }
 
   /**
-   * @hot A frame with no wheel input: in a steady precise gesture whose event is late, scroll at the
-   * gesture's speed so the content doesn't stop for a frame and then jump twice as far.
+   * @hot One axis's step (`mode` as in `_samplePrecise`; `got`: this frame's input). Fast motion is
+   * 1:1, with late-event frames filled at the smoothed speed; slow motion (under SLOW_PX a frame),
+   * where whole-pixel deltas are most of each step, follows the smoothed speed. Between SLOW_PX and
+   * twice that, the two blend, so the switch makes no step of its own.
    */
-  private _fillGap(time: number): void {
-    if (this._filled >= FILL_FRAMES || this._animating || this._drag !== 0 || !this._gesturePrecise) return;
-    if (this._inputVX === 0 && this._inputVY === 0) return;
-    // Only straight after a run of frames that moved: a gesture's first events, or single wheel
-    // events a few frames apart, aren't a steady motion to continue.
-    if (this._motionRun < FILL_RUN || time - this._motionFrame > RUN_GAP_MS) return;
-    const dt = time - this._lastSample;
-    if (dt <= 0 || dt > FILL_GAP_MS) return;
-    const dx = this._inputVX * dt;
-    const dy = this._inputVY * dt;
-    const top = this._clampTop(this._top + dy);
-    const left = this._clampLeft(this._left + dx);
-    this._aheadY += top - this._top;
-    this._aheadX += left - this._left;
-    this._top = top;
-    this._left = left;
-    this._filled++;
-    this._motionFrame = time;
-    this._motionRun++;
-    if (this._filled < FILL_FRAMES) this.scheduler.request(this);
+  private _step(owed: number, got: number, expect: number, mode: number, dir: number): number {
+    if (mode === 2) {
+      if (owed * dir <= 0) return 0;
+      return Math.abs(owed) < SETTLE_PX ? owed : owed * CATCH_UP;
+    }
+    const fwd = expect > 0 ? 1 : expect < 0 ? -1 : dir;
+    const speed = Math.abs(expect);
+    const w = speed <= SLOW_PX ? 0 : speed >= 2 * SLOW_PX ? 1 : speed / SLOW_PX - 1;
+    // Fast: everything owed, but at least half of this frame's input when the scroll is ahead; a
+    // frame with no event moves at the smoothed speed, up to FILL_FRAMES frames ahead of the input.
+    let fast = 0;
+    if (w > 0) {
+      if (got !== 0) fast = owed * fwd > got * fwd * 0.5 ? owed : got * 0.5;
+      else fast = (expect - owed) * fwd <= FILL_FRAMES * speed + MAX_BEHIND ? expect : 0;
+      if (w === 1) return fast;
+    }
+    // Slow: the smoothed speed, nudged toward what is owed, so the whole-pixel noise averages out;
+    // at most MAX_BEHIND behind the input and SLOW_LEAD frames of motion (or MAX_BEHIND) ahead.
+    let slow = expect + owed * CATCH_UP;
+    if ((owed - slow) * fwd > MAX_BEHIND) slow = owed - MAX_BEHIND * fwd;
+    const lead = Math.max(MAX_BEHIND, SLOW_LEAD * speed);
+    if ((slow - owed) * fwd > lead) slow = owed + lead * fwd;
+    // Never a step back against the motion: a scroll ahead of the input slows down for it instead.
+    if (slow * fwd < 0) slow = 0;
+    if (got !== 0 && slow * fwd < got * fwd * 0.25) slow = got * 0.25;
+    return w === 0 ? slow : slow + (fast - slow) * w;
   }
 
   /** @hot Caret blink, driven by the frame clock (so lockstep tests see it deterministically). */
