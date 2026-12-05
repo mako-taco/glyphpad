@@ -489,6 +489,7 @@ const api = {
     const c = v.stats.counters;
     return {
       velocity: Array.from(v.frameInfo.scrollVelocity),
+      scrollDelta: Array.from(v.frameInfo.scrollDelta),
       cursor: Array.from(v.frameInfo.mainCursor),
       cursorCoords: v.coordsAtPos(v.state.selection.head(v.state.selection.main)),
       dpr: v.metrics.dpr,

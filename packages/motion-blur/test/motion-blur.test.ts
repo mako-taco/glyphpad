@@ -26,8 +26,10 @@ function fakeView() {
   return { view, held, released: () => released };
 }
 
-function frame(vy: number, reducedMotion = false): FrameInfo {
-  return { scrollVelocity: new Float32Array([0, vy]), reducedMotion, dpr: 2 } as unknown as FrameInfo;
+/** A 60 Hz frame whose content moved at `vy` CSS px/s; `velocity` is the smoothed (lagging) average. */
+function frame(vy: number, reducedMotion = false, velocity = vy): FrameInfo {
+  const deltaTime = 1 / 60;
+  return { scrollDelta: new Float32Array([0, vy * deltaTime]), scrollVelocity: new Float32Array([0, velocity]), deltaTime, reducedMotion, dpr: 2 } as unknown as FrameInfo;
 }
 
 describe('motionBlur', () => {
@@ -54,6 +56,19 @@ describe('motionBlur', () => {
     expect(released()).toBe(1);
     expect(s.enabled!(frame(0), view)).toBe(false);
     expect(released()).toBe(1);
+  });
+
+  it("follows the frame's own motion, not the lagging smoothed velocity", () => {
+    const s = spec();
+    const { view, released } = fakeView();
+    expect(s.enabled!(frame(3000), view)).toBe(true);
+    // The eased end of a smooth scroll: the content barely moves while the average is still high.
+    expect(s.enabled!(frame(60, false, 1500), view)).toBe(false);
+    expect(released()).toBe(1);
+    // Content that stopped is crisp at once, however fast the average says it's going.
+    expect(s.enabled!(frame(0, false, 800), view)).toBe(false);
+    // And a frame that moved fast blurs even before the average catches up.
+    expect(s.enabled!(frame(2400, false, 300), view)).toBe(true);
   });
 
   it('keeps one hold per view', () => {

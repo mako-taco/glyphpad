@@ -100,7 +100,7 @@ Holds are counted per id, and frames stop for a view that's hidden or scrolled o
 
 ## Worked example: motion blur
 
-`@glyphpad/motion-blur` blurs the text along the scroll direction while scrolling fast, then switches off, so the final frame is pixel-identical to an editor without it. It's allocation-free per frame and off under `prefers-reduced-motion`.
+`@glyphpad/motion-blur` blurs the text along the scroll direction by as far as it moved this frame (`scrollDelta`, not the smoothed `scrollVelocity`, which lags behind an eased scroll), then switches off, so the final frame is pixel-identical to an editor without it. It's allocation-free per frame and off under `prefers-reduced-motion`.
 
 ```ts
 import { motionBlur } from '@glyphpad/motion-blur';
@@ -129,7 +129,7 @@ export function motionBlur(strength = 0.5, maxPx = 16, threshold = 100): Extensi
       in vec2 vUV;
       out vec4 outColor;
       void main() {
-        vec2 blur = frame.scrollVelocity * frame.deltaTime * frame.dpr * uParams.x;
+        vec2 blur = frame.scrollDelta * frame.dpr * uParams.x;
         float len = min(length(blur), uParams.y);
         if (len > 0.0) blur = normalize(blur) * len;
         int taps = clamp(int(ceil(len * 0.5 * frame.quality)) + 1, 2, 17);
@@ -142,10 +142,11 @@ export function motionBlur(strength = 0.5, maxPx = 16, threshold = 100): Extensi
         outColor = acc / float(taps);
       }`,
     uniforms: { uParams: params },
-    // The gate also owns the hold, so frames keep coming while the blur fades out.
+    // The gate also owns the hold, so a frame comes after the content stops and draws it crisp.
     enabled(f: FrameInfo, view: EditorView) {
-      const v = f.scrollVelocity;
-      const on = !f.reducedMotion && v[0]! * v[0]! + v[1]! * v[1]! > threshold * threshold;
+      const d = f.scrollDelta;
+      const min = threshold * f.deltaTime;
+      const on = !f.reducedMotion && d[0]! * d[0]! + d[1]! * d[1]! > min * min;
       const hold = holds.get(view);
       if (on && !hold) holds.set(view, view.holdFrames('motionBlur'));
       else if (!on && hold) {

@@ -1481,17 +1481,21 @@ export class EditorView implements FrameClient, IdleTask {
       this._prevScrollY = sy;
       v[0] = v[1] = 0;
     }
-    const dx = sx - this._prevScrollX;
-    const dy = sy - this._prevScrollY;
+    let dx = sx - this._prevScrollX;
+    let dy = sy - this._prevScrollY;
     const a = 1 - Math.exp(-step / VELOCITY_TAU_MS);
     let vx = v[0]! + ((dx * 1000) / step - v[0]!) * a;
     let vy = v[1]! + ((dy * 1000) / step - v[1]!) * a;
     // The average only approaches 0; below 1 px/s it is 0, so passes gated on it switch off.
     if (vx > -1 && vx < 1) vx = 0;
     if (vy > -1 && vy < 1) vy = 0;
+    const deltaTime = step > 100 ? 0.1 : step / 1000;
     if (__BENCH__ && this._velocityPin[0] === 1) {
+      // A pinned velocity is steady motion: this frame moved velocity × deltaTime.
       vx = this._velocityPin[1]!;
       vy = this._velocityPin[2]!;
+      dx = vx * deltaTime;
+      dy = vy * deltaTime;
     }
     v[0] = vx;
     v[1] = vy;
@@ -1503,7 +1507,7 @@ export class EditorView implements FrameClient, IdleTask {
     this._prevScrollX = sx;
     this._prevScrollY = sy;
     f.time = (time - this._born) / 1000;
-    f.deltaTime = step > 100 ? 0.1 : step / 1000;
+    f.deltaTime = deltaTime;
     f.frameIndex++;
     f.dpr = m.dpr;
     f.lineHeight = m.lineH;
