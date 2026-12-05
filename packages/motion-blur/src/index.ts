@@ -18,15 +18,15 @@ export interface MotionBlurOptions {
    * the previous frame's position, so a fast scroll reads as motion, with line shapes still visible.
    */
   readonly strength?: number;
-  /** Longest blur, CSS px. Default 64: a fast trackpad flick moves 100+ px a frame at 120 Hz. */
+  /** Longest blur, CSS px. Default 32: long enough to bridge most of a fast frame's step, short enough to keep line shapes. */
   readonly maxPx?: number;
   /** Scroll speed (CSS px/s) the effect is tuned for; it's on while the content moves faster than a quarter of it. Default 400. */
   readonly minVelocity?: number;
 }
 
 /**
- * Most texture taps per pixel. Taps are 2 device px apart up to a 64 device px blur, and spread out
- * to 4 px apart at the 128 px default limit (DPR 2); each linear fetch averages two texels.
+ * Most texture taps per pixel: 2 device px apart up to a 64 device px blur (the 32 CSS px default at
+ * DPR 2), further apart beyond that; each linear fetch averages two texels.
  */
 export const MAX_TAPS = 33;
 
@@ -67,7 +67,7 @@ export function motionBlurThreshold(options: MotionBlurOptions = {}): number {
 /** @cold */
 export function motionBlur(options: MotionBlurOptions = {}): Extension {
   const strength = Math.min(1, Math.max(0, options.strength ?? 0.6));
-  const maxPx = options.maxPx ?? 64;
+  const maxPx = options.maxPx ?? 32;
   const threshold = motionBlurThreshold(options);
   const params = new Float32Array(2);
   params[0] = strength;
