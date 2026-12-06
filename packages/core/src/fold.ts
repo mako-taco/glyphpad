@@ -278,7 +278,9 @@ export interface FoldGutterConfig {
 export function foldGutter(config: FoldGutterConfig = {}): Extension {
   return gutter({
     id: 'fold',
-    width: 1,
+    // One blank cell before the marker keeps it off the line numbers.
+    width: 2,
+    align: 'right',
     color: config.color,
     lineDependent: false,
     lineText(view, line, out) {
